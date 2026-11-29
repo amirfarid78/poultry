@@ -312,7 +312,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 >
                   {inventory.map((i) => (
                     <option key={i.id} value={i.id}>
-                      {i.name} ({i.urduName}) — موجود: {i.currentWeightKg} kg ({i.currentCount} {i.unit})
+                      {i.name} ({i.urduName}) — موجود: {i.currentWeightKg} kg ({i.currentCount} {i.category === 'broiler' ? (isUrdu ? 'پرندے' : 'birds') : i.unit})
                     </option>
                   ))}
                 </select>

@@ -226,7 +226,8 @@ export function runAcceptanceTests() {
     });
   }
 
-  // Test 14: Estimate uses the latest purchase rate, not mandi — 80kg sold, only a 40kg lot @ 12000
+  // Test 14: Latest-rate costing — 80kg sold, only a 40kg lot @ 12000 on record:
+  // ALL 80kg costed at the latest rate 12000 (no FIFO lot split), profit 16000, NOT an estimate
   {
     const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
     const fifoPur = (o: Record<string, unknown>) => o as unknown as Purchase;
@@ -234,11 +235,11 @@ export function runAcceptanceTests() {
       [fifoInv({ id: 'i1', invoiceNumber: 'INV-T14', totalAmount: 40000, mandiRatePer40kg: 15000, saleRatePer40kg: 20000, netWeightKg: 80, invoiceDate: '2026-11-22', isVoid: false, chargesTotal: 0, createdAt: '2026-11-22' })],
       [fifoPur({ id: 'p1', totalAmount: 12000, ratePer40kg: 12000, netWeightKg: 40, purchaseDate: '2026-11-21', isVoid: false, createdAt: '2026-11-21' })]
     );
-    const passed = r.totals.profit === 16000 && r.totals.cogs === 24000 && r.totals.isEstimate && r.totals.estimatedKg === 40;
+    const passed = r.totals.profit === 16000 && r.totals.cogs === 24000 && !r.totals.isEstimate && r.totals.estimatedKg === 0;
     results.push({
-      testName: 'Estimate at latest purchase rate: 80kg sold, 40kg lot @ 12000 -> profit 16000',
+      testName: 'Latest-rate costing: 80kg sold, latest rate 12000 -> profit 16000, not estimate',
       passed,
-      details: `Expected profit 16000, cogs 24000, estimated 40kg -> Got profit ${r.totals.profit}, cogs ${r.totals.cogs}, estimated ${r.totals.estimatedKg}kg`
+      details: `Expected profit 16000, cogs 24000, estimated 0kg -> Got profit ${r.totals.profit}, cogs ${r.totals.cogs}, estimated ${r.totals.estimatedKg}kg`
     });
   }
 
@@ -254,6 +255,44 @@ export function runAcceptanceTests() {
       testName: 'No purchase: mandi proxy, profit 5000, flagged estimate',
       passed,
       details: `Expected profit 5000, cogs 15000 -> Got profit ${r.totals.profit}, cogs ${r.totals.cogs}`
+    });
+  }
+
+  // Test 16: LIVE 29 Nov 2026 case — 8 invoices (800kg, Rs 331,000) + purchases
+  // incl. PUR-114 @ 16400 (28 Nov) and PUR-116 @ 16000 (29 Nov). Old FIFO gave
+  // 321,185 (118.5kg @ 16400); latest-rate gives 320,000 / profit 11,000.
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const fifoPur = (o: Record<string, unknown>) => o as unknown as Purchase;
+    const invs = [
+      { id: 'i2513', invoiceNumber: 'INV-2513', totalAmount: 17400, mandiRatePer40kg: 16400, saleRatePer40kg: 16600, netWeightKg: 42, invoiceDate: '2026-11-29', isVoid: false, chargesTotal: 0, createdAt: '2026-11-29T11:48' },
+      { id: 'i2514', invoiceNumber: 'INV-2514', totalAmount: 24900, mandiRatePer40kg: 16400, saleRatePer40kg: 16600, netWeightKg: 60, invoiceDate: '2026-11-29', isVoid: false, chargesTotal: 0, createdAt: '2026-11-29T12:11' },
+      { id: 'i2515', invoiceNumber: 'INV-2515', totalAmount: 49500, mandiRatePer40kg: 16400, saleRatePer40kg: 16500, netWeightKg: 120, invoiceDate: '2026-11-29', isVoid: false, chargesTotal: 0, createdAt: '2026-11-29T12:33' },
+      { id: 'i2516', invoiceNumber: 'INV-2516', totalAmount: 74400, mandiRatePer40kg: 16400, saleRatePer40kg: 16400, netWeightKg: 180, invoiceDate: '2026-11-29', isVoid: false, chargesTotal: 600, createdAt: '2026-11-29T12:45' },
+      { id: 'i2517', invoiceNumber: 'INV-2517', totalAmount: 33200, mandiRatePer40kg: 16400, saleRatePer40kg: 16600, netWeightKg: 80, invoiceDate: '2026-11-29', isVoid: false, chargesTotal: 0, createdAt: '2026-11-29T13:45' },
+      { id: 'i2518', invoiceNumber: 'INV-2518', totalAmount: 24900, mandiRatePer40kg: 16400, saleRatePer40kg: 16600, netWeightKg: 60, invoiceDate: '2026-11-29', isVoid: false, chargesTotal: 0, createdAt: '2026-11-29T14:15' },
+      { id: 'i2519', invoiceNumber: 'INV-2519', totalAmount: 65250, mandiRatePer40kg: 16400, saleRatePer40kg: 16400, netWeightKg: 158, invoiceDate: '2026-11-29', isVoid: false, chargesTotal: 470, createdAt: '2026-11-29T16:50' },
+      { id: 'i2520', invoiceNumber: 'INV-2520', totalAmount: 41450, mandiRatePer40kg: 16400, saleRatePer40kg: 16500, netWeightKg: 100, invoiceDate: '2026-11-29', isVoid: false, chargesTotal: 200, createdAt: '2026-11-29T20:45' },
+    ].map(fifoInv);
+    const purs = [
+      { id: 'p107', totalAmount: 233230, ratePer40kg: 16600, netWeightKg: 562, purchaseDate: '2026-11-23', isVoid: false, createdAt: '2026-11-23' },
+      { id: 'p108', totalAmount: 260400, ratePer40kg: 16800, netWeightKg: 620, purchaseDate: '2026-11-24', isVoid: false, createdAt: '2026-11-24' },
+      { id: 'p109', totalAmount: 459000, ratePer40kg: 17000, netWeightKg: 1080, purchaseDate: '2026-11-25', isVoid: false, createdAt: '2026-11-25' },
+      { id: 'p112', totalAmount: 302400, ratePer40kg: 16800, netWeightKg: 720, purchaseDate: '2026-11-26', isVoid: false, createdAt: '2026-11-26' },
+      { id: 'p113', totalAmount: 328650, ratePer40kg: 16800, netWeightKg: 782.5, purchaseDate: '2026-11-27', isVoid: false, createdAt: '2026-11-27' },
+      { id: 'p114', totalAmount: 547350, ratePer40kg: 16400, netWeightKg: 1335, purchaseDate: '2026-11-28', isVoid: false, createdAt: '2026-11-28' },
+      { id: 'p116', totalAmount: 320000, ratePer40kg: 16000, netWeightKg: 800, purchaseDate: '2026-11-29', isVoid: false, createdAt: '2026-11-29' },
+    ].map(fifoPur);
+    const r = computeFifoProfit(invs, purs);
+    const today = r.perInvoice.filter((x) => x.invoiceDate === '2026-11-29');
+    const sale = today.reduce((s, x) => s + x.revenue, 0);
+    const cogs = today.reduce((s, x) => s + x.cogs, 0);
+    const profit = today.reduce((s, x) => s + x.profit, 0);
+    const passed = sale === 331000 && cogs === 320000 && profit === 11000 && !r.totals.isEstimate;
+    results.push({
+      testName: 'Live 29 Nov 2026: sale 331000 - purchase 320000 = profit 11000',
+      passed,
+      details: `Expected sale 331000, cogs 320000, profit 11000 -> Got sale ${sale}, cogs ${cogs}, profit ${profit}`
     });
   }
 

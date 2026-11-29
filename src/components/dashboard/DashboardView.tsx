@@ -13,7 +13,7 @@ import {
   LedgerEntry,
   Purchase
 } from '../../types';
-import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit } from '../../utils/calculations';
+import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, todayPKT } from '../../utils/calculations';
 import { downloadFile } from '../../utils/exportImport';
 import { useBusiness } from '../../context/BusinessContext';
 import { 
@@ -115,18 +115,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Voided sales are audit history only — excluded from every stat below.
   const liveInvoices = invoices.filter((i) => !i.isVoid);
 
-  // Mandi Margin Spread
-  const avgSaleRate = liveInvoices.length > 0 
-    ? Math.round(liveInvoices.reduce((s, i) => s + i.saleRatePer40kg, 0) / liveInvoices.length) 
-    : 0;
-  const mandiMarginSpread = avgSaleRate - todayMandiRate;
-
-  // Mock Trend Data for Charts (7 Days of Mandi & Sales)
-  // Last 7 calendar days (oldest → today) as YYYY-MM-DD strings.
+  // Last 7 calendar days (oldest → today) as YYYY-MM-DD strings, in PKT.
+  // toISOString() is UTC — between 00:00–05:00 PKT it would roll "today"
+  // back a day, so anchor on todayPKT() and step back in whole UTC days.
+  const todayKey = todayPKT();
   const last7DayKeys: string[] = [...Array(7)].map((_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (6 - i));
-    return d.toISOString().split('T')[0];
+    const [y, m, d] = todayKey.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d) - (6 - i) * 86400000).toISOString().split('T')[0];
   });
 
   // "Today" KPIs are derived from the synced document collections — NOT from
@@ -164,6 +159,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const todayAvgSaleRate = todayInvoices.length > 0
     ? Math.round(todayInvoices.reduce((s, i) => s + (i.saleRatePer40kg || 0), 0) / todayInvoices.length)
     : 0;
+  // Mandi margin spread for TODAY: today's average sale rate vs today's
+  // mandi rate. (It previously used the ALL-TIME average sale rate —
+  // Rs 17,126 on 29 Nov — against today's mandi, showing +726 instead
+  // of the true +125.)
+  const mandiMarginSpread = todayAvgSaleRate - todayMandiRate;
   const URDU_WEEKDAYS = ['اتوار', 'پیر', 'منگل', 'بدھ', 'جمعرات', 'جمعہ', 'ہفتہ'];
   const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const dayLabel = (dateStr: string, i: number): string => {
@@ -473,14 +473,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="flex items-center justify-between text-xs text-slate-600 mt-2 pt-2 border-t border-slate-100 font-mono">
             <span>منڈی: Rs {todayMandiRate.toLocaleString()}</span>
-            <span>سیل: Rs {avgSaleRate.toLocaleString()}</span>
+            <span>سیل: Rs {todayAvgSaleRate.toLocaleString()}</span>
           </div>
         </div>
 
-        {/* KPI 7: Profit Today — FIFO on actual purchase cost.
-            Split: buying below mandi (purchase saving) + selling above
-            mandi (sale margin) + extra charges. "(تخمینہ)" when any kg
-            had no purchase history and was costed at the mandi proxy. */}
+        {/* KPI 7: Profit Today — SIMPLE: Sale − Purchase. Each kg sold is
+            costed at the latest purchase rate on/before the sale date.
+            "(تخمینہ)" when no purchase exists at all and the mandi rate
+            was used as the fallback. */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition">
           <div className="flex items-center justify-between text-slate-500 mb-2">
             <span className="text-xs font-bold uppercase tracking-wider">

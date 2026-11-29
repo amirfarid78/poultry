@@ -369,11 +369,11 @@ export interface FifoInvoiceProfit {
   revenue: number; // totalAmount (bird value + extra charges)
   birdRevenue: number; // totalAmount - chargesTotal
   charges: number; // extra charges (labour/loading) — service income, no purchase cost
-  cogs: number; // FIFO purchase cost of the kg sold (rounded Rs)
+  cogs: number; // purchase cost of the kg sold at the latest purchase rate (rounded Rs)
   profit: number; // revenue - cogs
   purchaseSaving: number; // (mandi - purchase) x kg / 40 — buying below mandi
   saleMargin: number; // (sale - mandi) x kg / 40 — selling above mandi
-  estimatedKg: number; // kg with no purchase lot left, costed at the latest purchase rate (mandi if no purchase exists)
+  estimatedKg: number; // kg with no purchase on/before the sale date, costed at the mandi proxy
   isEstimate: boolean;
 }
 
@@ -390,9 +390,9 @@ export interface FifoProfitTotals {
 }
 
 export interface FifoClosingStock {
-  kg: number; // kg left in purchase lots (unsold)
-  value: number; // at lot purchase costs (rounded Rs)
-  avgCostPerKg: number; // 0 when no lots remain
+  kg: number; // kg bought minus kg sold (live only, never negative)
+  value: number; // at the latest purchase rate (rounded Rs)
+  avgCostPerKg: number; // 0 when no stock remains
 }
 
 export interface FifoProfitResult {
@@ -402,26 +402,34 @@ export interface FifoProfitResult {
 }
 
 /**
- * TRUE profit on ACTUAL purchase cost, allocated FIFO (oldest purchase
- * lot first). The mandi rate is a reference only — never the cost basis.
+ * SIMPLE profit: sale − purchase. Every kg sold is costed at the LATEST
+ * recorded purchase rate on or before the sale date — the rate the shop
+ * actually bought at — never at an older lot's rate, and never at the
+ * mandi rate while a purchase exists. (Despite the historical name,
+ * this is NOT a FIFO lot allocation anymore.)
  *
- * For each non-void invoice, in chronological order, the kg sold is drawn
- * from the oldest purchase lot bought on or before the invoice date
- * (same-day purchase-then-sale is allowed). Per slice:
- *   cost           += kg x lotCostPerKg
- *   purchaseSaving += (mandiRate - lotRate) x kg / 40   (buying below mandi)
- *   saleMargin     += (saleRate - mandiRate) x kg / 40  (selling above mandi)
- * so that profit = purchaseSaving + saleMargin + charges, exactly:
- * revenue - cogs = (sale - cost) x kg / 40 + charges.
+ * Why not FIFO lots (the old method)? A daily poultry shop buys fresh
+ * stock every day and sells it the same day; FIFO charged today's sales
+ * partly at older, higher lots. Proven 29 Nov 2026: today's 800 kg were
+ * costed 118.5 kg @ 16,400 (PUR-114, 28 Nov) + 681.5 kg @ 16,000
+ * (PUR-116, today) = Rs 321,185, while the day's stock was bought at
+ * 16,000 = Rs 320,000 — a Rs 1,185 gap the client rightly called wrong.
+ * Latest-rate costing gives Rs 320,000 / profit Rs 11,000, and it agrees
+ * with the POS preview, which already used the latest rate.
+ *
+ * Per invoice: costRate = latest purchase rate on/before invoiceDate
+ * (same-day purchase-then-sale counts). If no purchase exists at all,
+ * the invoice's own mandi rate is the fallback and the row is flagged
+ * isEstimate — the UI must label such profit as an estimate, never a
+ * silently invented rate.
+ * profit = revenue − cogs = purchaseSaving + saleMargin + charges, where
+ * purchaseSaving = (mandi − costRate) × kg / 40 and
+ * saleMargin = profit − charges − purchaseSaving.
  *
  * Example (the user's): buy 40 kg @ Rs 12,000, mandi Rs 15,000, sell
  * @ Rs 20,000 → cost 12,000, purchaseSaving 3,000, saleMargin 5,000,
  * profit 8,000.
  *
- * Sales with NO purchase history (sold before any eligible lot, or lots
- * run out) are costed at the invoice's own mandi rate as a proxy, with
- * purchaseSaving 0 for that kg, and flagged isEstimate — the UI must
- * label such profit as an estimate, never a silently invented rate.
  * Voided invoices are excluded. Mortality is NOT in COGS (it is not a
  * sale) — it is expensed separately via the Dr 5040 mortality JV.
  * `liveInvoices` should already exclude voided invoices; the helper
@@ -431,20 +439,16 @@ export function computeFifoProfit(
   liveInvoices: Invoice[],
   purchases: Purchase[]
 ): FifoProfitResult {
-  interface Lot {
-    date: string;
-    createdAt: string;
-    kg: number;
-    costPerKg: number;
-    ratePer40kg: number;
-  }
-  const lots: Lot[] = (purchases ?? [])
-    .filter((p) => !p.isVoid && (p.netWeightKg || 0) > 0)
+  // Live purchases, chronological: the latest rate on/before a sale date
+  // is the last entry with date <= that date.
+  const sorted: { date: string; createdAt: string; kg: number; ratePer40kg: number }[] = (
+    purchases ?? []
+  )
+    .filter((p) => !p.isVoid && (p.netWeightKg || 0) > 0 && (p.ratePer40kg || 0) > 0)
     .map((p) => ({
       date: p.purchaseDate || '',
       createdAt: p.createdAt || '',
       kg: p.netWeightKg || 0,
-      costPerKg: (p.ratePer40kg || 0) / 40,
       ratePer40kg: p.ratePer40kg || 0,
     }))
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
@@ -457,48 +461,23 @@ export function computeFifoProfit(
         (a.createdAt || '').localeCompare(b.createdAt || '')
     );
 
-  // Lots are chronological; eligibleEnd only grows as invoices advance:
-  // lots[0..eligibleEnd) were bought on or before the current invoice date.
-  let lotIdx = 0;
-  let eligibleEnd = 0;
+  // Purchases are chronological; rateEnd only grows as invoices advance:
+  // sorted[0..rateEnd) were bought on or before the current invoice date.
+  let rateEnd = 0;
   const perInvoice: FifoInvoiceProfit[] = [];
 
   for (const inv of sales) {
     const kg = inv.netWeightKg || 0;
     const mandi = inv.mandiRatePer40kg || 0;
-    const sale = inv.saleRatePer40kg || 0;
     const charges = inv.chargesTotal || 0;
     const revenue = inv.totalAmount || 0;
-    while (eligibleEnd < lots.length && lots[eligibleEnd].date <= inv.invoiceDate) eligibleEnd++;
-
-    let remaining = kg;
-    let rawCogs = 0;
-    let rawSaving = 0;
-    let estimatedKg = 0;
-    while (remaining > 1e-9 && lotIdx < eligibleEnd) {
-      const lot = lots[lotIdx];
-      if (lot.kg <= 1e-9) {
-        lotIdx++;
-        continue;
-      }
-      const take = Math.min(lot.kg, remaining);
-      rawCogs += take * lot.costPerKg;
-      rawSaving += ((mandi - lot.ratePer40kg) * take) / 40;
-      lot.kg -= take;
-      remaining -= take;
-      if (lot.kg <= 1e-9) lotIdx++;
-    }
-    if (remaining > 1e-9) {
-      // No purchase lot left for this kg: cost it at the latest recorded
-      // purchase rate on/before the sale date — simple sale − purchase —
-      // falling back to the mandi rate only when no purchase exists at
-      // all. Still flagged as an estimate (isEstimate).
-      const latestRate = eligibleEnd > 0 ? lots[eligibleEnd - 1].ratePer40kg : 0;
-      const proxyRate = latestRate > 0 ? latestRate : mandi;
-      rawCogs += (remaining * proxyRate) / 40;
-      rawSaving += ((mandi - proxyRate) * remaining) / 40;
-      estimatedKg = remaining;
-    }
+    while (rateEnd < sorted.length && sorted[rateEnd].date <= inv.invoiceDate) rateEnd++;
+    const latestRate = rateEnd > 0 ? sorted[rateEnd - 1].ratePer40kg : 0;
+    // No purchase on/before the sale date: mandi proxy, flagged estimate.
+    const costRate = latestRate > 0 ? latestRate : mandi;
+    const isEstimate = latestRate <= 0;
+    const rawCogs = (kg * costRate) / 40;
+    const rawSaving = ((mandi - costRate) * kg) / 40;
     const cogs = Math.round(rawCogs);
     const profit = revenue - cogs;
     const purchaseSaving = Math.round(rawSaving);
@@ -517,8 +496,8 @@ export function computeFifoProfit(
       profit,
       purchaseSaving,
       saleMargin,
-      estimatedKg,
-      isEstimate: estimatedKg > 0,
+      estimatedKg: isEstimate ? kg : 0,
+      isEstimate,
     });
   }
 
@@ -534,10 +513,13 @@ export function computeFifoProfit(
     isEstimate: perInvoice.some((r) => r.isEstimate),
   };
 
-  const closingKg = lots.reduce((s, l) => s + Math.max(0, l.kg), 0);
-  const closingValue = Math.round(
-    lots.reduce((s, l) => s + Math.max(0, l.kg) * l.costPerKg, 0)
-  );
+  // Closing stock: kg bought minus kg sold (live only, never negative),
+  // valued at the latest recorded purchase rate.
+  const totalPurchasedKg = sorted.reduce((s, p) => s + Math.max(0, p.kg), 0);
+  const totalSoldKg = perInvoice.reduce((s, r) => s + r.kg, 0);
+  const closingKg = Math.max(0, totalPurchasedKg - totalSoldKg);
+  const latestOverallRate = sorted.length > 0 ? sorted[sorted.length - 1].ratePer40kg : 0;
+  const closingValue = Math.round((closingKg * latestOverallRate) / 40);
   const closingStock: FifoClosingStock = {
     kg: closingKg,
     value: closingValue,
