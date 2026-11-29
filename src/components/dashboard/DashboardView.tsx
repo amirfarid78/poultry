@@ -145,26 +145,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
   // Signed number helper: a negative spread must render "-200", never "+-200".
   const signed = (v: number) => `${v >= 0 ? '+' : '-'}${Math.abs(v).toLocaleString()}`;
-  // TRUE profit today — FIFO on ACTUAL purchase cost, not the mandi rate.
-  // The old formula (sale − mandi) × kg / 40 counted only the sale margin
-  // and ignored what the birds actually cost: buying 1 Mann @ 12,000
-  // when mandi is 15,000 and selling @ 20,000 is 3,000 (purchase saving)
-  // + 5,000 (sale margin) = 8,000, not 5,000. computeFifoProfit gives
-  // the split per invoice; rows with no purchase history are costed at
-  // the mandi proxy and flagged isEstimate (labelled, never invented).
+  // Profit today — SIMPLE: sale − purchase. Each invoice's profit is its
+  // total sale value minus the ACTUAL purchase cost of the kg sold (FIFO
+  // lots; e.g. buy 1 Mann @ 12,000, sell @ 20,000 → profit 8,000). The
+  // display shows one number with its two parts (Sale − Purchase); the
+  // mandi rate is only a reference, never the cost basis. Rows with no
+  // purchase lot left are costed at the latest purchase rate (mandi only
+  // when no purchase exists) and flagged isEstimate (labelled, never
+  // invented).
   const fifoProfit = computeFifoProfit(liveInvoices, purchases);
   const todayProfitRows = fifoProfit.perInvoice.filter((r) => r.invoiceDate === todayStr);
   const estimatedProfitToday = todayProfitRows.reduce((s, r) => s + r.profit, 0);
-  const todayPurchaseSaving = todayProfitRows.reduce((s, r) => s + r.purchaseSaving, 0);
-  const todaySaleMargin = todayProfitRows.reduce((s, r) => s + r.saleMargin, 0);
-  const todayProfitCharges = todayProfitRows.reduce((s, r) => s + r.charges, 0);
+  const todaySaleAmount = todayProfitRows.reduce((s, r) => s + r.revenue, 0);
+  const todayPurchaseCost = todayProfitRows.reduce((s, r) => s + r.cogs, 0);
   const todayProfitIsEstimate = todayProfitRows.some((r) => r.isEstimate);
   const todayInvoices = liveInvoices.filter((inv) => inv.invoiceDate === todayStr);
   // Margin tab figures are TODAY's — not the all-time average sale rate.
   const todayAvgSaleRate = todayInvoices.length > 0
     ? Math.round(todayInvoices.reduce((s, i) => s + (i.saleRatePer40kg || 0), 0) / todayInvoices.length)
     : 0;
-  const todayMandiMarginSpread = todayAvgSaleRate - todayMandiRate;
   const URDU_WEEKDAYS = ['اتوار', 'پیر', 'منگل', 'بدھ', 'جمعرات', 'جمعہ', 'ہفتہ'];
   const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const dayLabel = (dateStr: string, i: number): string => {
@@ -504,10 +503,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span>{isUrdu ? 'خرید بچت + سیل مارجن:' : 'Buy saving + sale margin:'}</span>
+              <span>{isUrdu ? 'سیل − خرید:' : 'Sale − Purchase:'}</span>
               <span className="text-slate-800 font-bold">
-                Rs {todayPurchaseSaving.toLocaleString()} + Rs {todaySaleMargin.toLocaleString()}
-                {todayProfitCharges > 0 ? ` + Rs ${todayProfitCharges.toLocaleString()}` : ''}
+                Rs {todaySaleAmount.toLocaleString()} − Rs {todayPurchaseCost.toLocaleString()}
               </span>
             </div>
           </div>
@@ -1090,36 +1088,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </p>
               </div>
             </div>
-            {/* Profit breakdown — purchase saving + sale margin + charges.
-                Mandi rate is a reference here, never the cost basis. */}
+            {/* Profit — simple: Sale − Purchase. Mandi rate is only a
+                reference here, never the cost basis. */}
             <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1">
               <div className="flex justify-between font-bold text-emerald-950">
-                <span>{isUrdu ? 'آج کا کل منافع (اصل خرید لاگت پر):' : 'Today\'s total profit (on actual purchase cost):'}</span>
+                <span>{isUrdu ? 'آج کا کل منافع (سیل − خرید):' : 'Today\'s total profit (Sale − Purchase):'}</span>
                 <span className="font-mono">Rs {estimatedProfitToday.toLocaleString()}</span>
               </div>
               <div className="flex justify-between text-slate-700">
-                <span>{isUrdu ? 'خرید بچت (منڈی − خرید):' : 'Purchase saving (mandi − purchase):'}</span>
-                <span className="font-mono">Rs {todayPurchaseSaving.toLocaleString()}</span>
+                <span>{isUrdu ? 'سیل (کل بل):' : 'Sale (total bill):'}</span>
+                <span className="font-mono">Rs {todaySaleAmount.toLocaleString()}</span>
               </div>
               <div className="flex justify-between text-slate-700">
-                <span>{isUrdu ? 'سیل مارجن (سیل − منڈی):' : 'Sale margin (sale − mandi):'}</span>
-                <span className="font-mono">Rs {todaySaleMargin.toLocaleString()}</span>
-              </div>
-              {todayProfitCharges > 0 && (
-                <div className="flex justify-between text-slate-700">
-                  <span>{isUrdu ? 'اضافی چارجز:' : 'Extra charges:'}</span>
-                  <span className="font-mono">Rs {todayProfitCharges.toLocaleString()}</span>
-                </div>
-              )}
-              <div className="flex justify-between text-slate-500">
-                <span>{isUrdu ? 'اسپریڈ حوالہ (سیل − منڈی):' : 'Spread reference (sale − mandi):'}</span>
-                <span className="font-mono">Rs {todayMandiMarginSpread.toLocaleString()} / 40kg</span>
+                <span>{isUrdu ? 'خرید (اصل لاگت):' : 'Purchase (actual cost):'}</span>
+                <span className="font-mono">Rs {todayPurchaseCost.toLocaleString()}</span>
               </div>
               {todayProfitIsEstimate && (
                 <p className="text-amber-700 font-bold pt-1">
                   {isUrdu
-                    ? 'نوٹ: کچھ فروخت کا کوئی خرید ریکارڈ نہیں — اس حصے کی لاگت منڈی ریٹ سے لگائی گئی ہے (تخمینہ)۔'
-                    : 'Note: some sales have no purchase record — that part is costed at the mandi rate (estimate).'}
+                    ? 'نوٹ: کچھ فروخت کے لیے خرید کا lot نہیں ملا — اس حصے کی لاگت تازہ ترین خرید ریٹ سے لگائی گئی ہے (تخمینہ)۔'
+                    : 'Note: some sales had no purchase lot left — that part is costed at the latest purchase rate (estimate).'}
                 </p>
               )}
             </div>

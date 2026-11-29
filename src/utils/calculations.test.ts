@@ -1,4 +1,5 @@
-import { calculateInvoice, normalizePakistanPhone } from './calculations';
+import { calculateInvoice, computeFifoProfit, normalizePakistanPhone } from './calculations';
+import type { Invoice, Purchase } from '../types';
 
 /**
  * Verification test runner for core poultry sales formulas
@@ -206,6 +207,53 @@ export function runAcceptanceTests() {
       testName: 'No discount: 80kg @ 12200, Recd 20000 (unchanged)',
       passed,
       details: `Expected Total 24400 & Bal 4400 -> Got Total ${t.totalAmount} & Bal ${t.newBalance}`
+    });
+  }
+
+  // Test 13: Simple profit — buy 12000 / mandi 15000 / sell 20000 (40kg) = 8000
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const fifoPur = (o: Record<string, unknown>) => o as unknown as Purchase;
+    const r = computeFifoProfit(
+      [fifoInv({ id: 'i1', invoiceNumber: 'INV-T13', totalAmount: 20000, mandiRatePer40kg: 15000, saleRatePer40kg: 20000, netWeightKg: 40, invoiceDate: '2026-11-22', isVoid: false, chargesTotal: 0, createdAt: '2026-11-22' })],
+      [fifoPur({ id: 'p1', totalAmount: 12000, ratePer40kg: 12000, netWeightKg: 40, purchaseDate: '2026-11-21', isVoid: false, createdAt: '2026-11-21' })]
+    );
+    const passed = r.totals.profit === 8000 && r.totals.cogs === 12000 && r.totals.purchaseSaving === 3000 && r.totals.saleMargin === 5000 && !r.totals.isEstimate;
+    results.push({
+      testName: 'Simple profit: buy 12000 / sell 20000 = 8000',
+      passed,
+      details: `Expected profit 8000, cogs 12000 -> Got profit ${r.totals.profit}, cogs ${r.totals.cogs}`
+    });
+  }
+
+  // Test 14: Estimate uses the latest purchase rate, not mandi — 80kg sold, only a 40kg lot @ 12000
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const fifoPur = (o: Record<string, unknown>) => o as unknown as Purchase;
+    const r = computeFifoProfit(
+      [fifoInv({ id: 'i1', invoiceNumber: 'INV-T14', totalAmount: 40000, mandiRatePer40kg: 15000, saleRatePer40kg: 20000, netWeightKg: 80, invoiceDate: '2026-11-22', isVoid: false, chargesTotal: 0, createdAt: '2026-11-22' })],
+      [fifoPur({ id: 'p1', totalAmount: 12000, ratePer40kg: 12000, netWeightKg: 40, purchaseDate: '2026-11-21', isVoid: false, createdAt: '2026-11-21' })]
+    );
+    const passed = r.totals.profit === 16000 && r.totals.cogs === 24000 && r.totals.isEstimate && r.totals.estimatedKg === 40;
+    results.push({
+      testName: 'Estimate at latest purchase rate: 80kg sold, 40kg lot @ 12000 -> profit 16000',
+      passed,
+      details: `Expected profit 16000, cogs 24000, estimated 40kg -> Got profit ${r.totals.profit}, cogs ${r.totals.cogs}, estimated ${r.totals.estimatedKg}kg`
+    });
+  }
+
+  // Test 15: No purchase at all — mandi proxy, still flagged estimate
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const r = computeFifoProfit(
+      [fifoInv({ id: 'i1', invoiceNumber: 'INV-T15', totalAmount: 20000, mandiRatePer40kg: 15000, saleRatePer40kg: 20000, netWeightKg: 40, invoiceDate: '2026-11-22', isVoid: false, chargesTotal: 0, createdAt: '2026-11-22' })],
+      []
+    );
+    const passed = r.totals.profit === 5000 && r.totals.cogs === 15000 && r.totals.isEstimate;
+    results.push({
+      testName: 'No purchase: mandi proxy, profit 5000, flagged estimate',
+      passed,
+      details: `Expected profit 5000, cogs 15000 -> Got profit ${r.totals.profit}, cogs ${r.totals.cogs}`
     });
   }
 

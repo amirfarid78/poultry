@@ -57,6 +57,7 @@ interface POSViewProps {
   inventory: InventoryItem[];
   vehicles: Vehicle[];
   todayMandiRate: number;
+  latestPurchaseRatePer40kg: number; // Latest recorded purchase rate — the "purchase" in the simple Sale − Purchase profit preview.
   currentRole: UserRole;
   language: 'en' | 'ur';
   prefillOrder?: OrderItem | null;
@@ -79,6 +80,7 @@ export const POSView: React.FC<POSViewProps> = ({
   inventory,
   vehicles,
   todayMandiRate,
+  latestPurchaseRatePer40kg,
   currentRole,
   language,
   prefillOrder,
@@ -320,6 +322,12 @@ export const POSView: React.FC<POSViewProps> = ({
     chargesTotal,
     discountAmount
   });
+  // Simple profit preview: Sale − Purchase at the latest recorded purchase
+  // rate (mandi rate if no purchase exists yet). This is an estimate while
+  // typing — the saved invoice is costed FIFO on the actual lots.
+  const previewPurchaseRate = latestPurchaseRatePer40kg > 0 ? latestPurchaseRatePer40kg : mandiRate;
+  const previewPurchaseCost = Math.round((previewPurchaseRate * calc.netWeightKg) / 40);
+  const previewProfit = calc.totalAmount - previewPurchaseCost;
   const stockExceeded = availableStockKg !== null && calc.netWeightKg > availableStockKg;
   const creditLimit = selectedCustomer?.creditLimit || 0;
   const creditExceeded = creditLimit > 0 && calc.newBalance > creditLimit;
@@ -1621,12 +1629,14 @@ export const POSView: React.FC<POSViewProps> = ({
               </div>
             </div>
 
-            {/* Profit margin insight for internal management */}
+            {/* Simple profit preview for internal management: Sale − Purchase
+                at the latest purchase rate. Estimate while typing — the saved
+                invoice is costed FIFO on the actual lots. */}
             {isInternalRole && (
               <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-                <span>{isUrdu ? 'منڈی مارجن تخمینہ:' : 'Estimated Mandi Margin:'}</span>
-                <span className={`font-mono font-bold ${calc.netMarginTotal >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  Rs {calc.netMarginTotal.toLocaleString()} ({calc.marginPer40kg >= 0 ? `+Rs ${calc.marginPer40kg}` : `-Rs ${Math.abs(calc.marginPer40kg)}`}/40kg)
+                <span>{isUrdu ? 'متوقع نفع (سیل − خرید):' : 'Expected Profit (Sale − Purchase):'}</span>
+                <span className={`font-mono font-bold ${previewProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  Rs {previewProfit.toLocaleString()} ({isUrdu ? 'تخمینہ' : 'estimate'})
                 </span>
               </div>
             )}

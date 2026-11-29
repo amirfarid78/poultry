@@ -373,7 +373,7 @@ export interface FifoInvoiceProfit {
   profit: number; // revenue - cogs
   purchaseSaving: number; // (mandi - purchase) x kg / 40 — buying below mandi
   saleMargin: number; // (sale - mandi) x kg / 40 — selling above mandi
-  estimatedKg: number; // kg with no purchase history, costed at the mandi proxy
+  estimatedKg: number; // kg with no purchase lot left, costed at the latest purchase rate (mandi if no purchase exists)
   isEstimate: boolean;
 }
 
@@ -489,8 +489,14 @@ export function computeFifoProfit(
       if (lot.kg <= 1e-9) lotIdx++;
     }
     if (remaining > 1e-9) {
-      // No purchase history for this kg: mandi-rate proxy, no saving.
-      rawCogs += (remaining * mandi) / 40;
+      // No purchase lot left for this kg: cost it at the latest recorded
+      // purchase rate on/before the sale date — simple sale − purchase —
+      // falling back to the mandi rate only when no purchase exists at
+      // all. Still flagged as an estimate (isEstimate).
+      const latestRate = eligibleEnd > 0 ? lots[eligibleEnd - 1].ratePer40kg : 0;
+      const proxyRate = latestRate > 0 ? latestRate : mandi;
+      rawCogs += (remaining * proxyRate) / 40;
+      rawSaving += ((mandi - proxyRate) * remaining) / 40;
       estimatedKg = remaining;
     }
     const cogs = Math.round(rawCogs);

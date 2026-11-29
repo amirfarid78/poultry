@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   loadSavedState, 
   loadSeedState,
@@ -235,6 +235,20 @@ function AppShell() {
   const { session, profile, role, loading: authLoading, signOut } = useAuth();
   const [appState, setAppState] = useState<AppState>(loadSavedState);
   const [staffProfiles, setStaffProfiles] = useState<StaffProfile[]>([]);
+
+  // Latest recorded purchase rate (per 40kg) — the "purchase" in the simple
+  // Sale − Purchase profit preview on the POS screen. Latest by purchase
+  // date (voided purchases excluded); 0 when nothing was ever purchased.
+  const latestPurchaseRatePer40kg = useMemo(() => {
+    const live = appState.purchases.filter((p) => !p.isVoid && (p.ratePer40kg || 0) > 0);
+    if (live.length === 0) return 0;
+    const sorted = [...live].sort(
+      (a, b) =>
+        (b.purchaseDate || '').localeCompare(a.purchaseDate || '') ||
+        (b.createdAt || '').localeCompare(a.createdAt || '')
+    );
+    return sorted[0].ratePer40kg || 0;
+  }, [appState.purchases]);
 
   // Load staff profiles for owner/manager (vehicle driver assignment, user mgmt)
   useEffect(() => {
@@ -2018,6 +2032,7 @@ function AppShell() {
             inventory={appState.inventory}
             vehicles={appState.vehicles}
             todayMandiRate={appState.todayMandiRate}
+            latestPurchaseRatePer40kg={latestPurchaseRatePer40kg}
             currentRole={role}
             language={appState.language}
             prefillOrder={orderToInvoice}
