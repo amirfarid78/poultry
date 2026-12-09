@@ -1,4 +1,4 @@
-import { calculateInvoice, computeFifoProfit, normalizePakistanPhone } from './calculations';
+import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone } from './calculations';
 import type { Invoice, Purchase } from '../types';
 
 /**
@@ -293,6 +293,178 @@ export function runAcceptanceTests() {
       testName: 'Live 29 Nov 2026: sale 331000 - purchase 320000 = profit 11000',
       passed,
       details: `Expected sale 331000, cogs 320000, profit 11000 -> Got sale ${sale}, cogs ${cogs}, profit ${profit}`
+    });
+  }
+
+  // Test 17: LIVE 2 Dec 2026 case — 9 invoices (782 kg, Rs 316,000) but only
+  // PUR-119 bought that day: 780 kg @ 15,800 = Rs 308,100. Per-kg costing
+  // gave 782 x 395 = 308,890 (Rs 790 over the bill, profit 7,110); the
+  // day-bills cap gives COGS 308,100 / profit 7,900. PUR-118 (1 Dec,
+  // 563 kg @ 16,000) is the prior purchase, so the same-day rate wins.
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const fifoPur = (o: Record<string, unknown>) => o as unknown as Purchase;
+    const invs = [
+      { id: 'i2537', invoiceNumber: 'INV-2537', totalAmount: 28350, mandiRatePer40kg: 16000, saleRatePer40kg: 16200, netWeightKg: 70, invoiceDate: '2026-12-02', isVoid: false, chargesTotal: 0, createdAt: '2026-12-02T11:00' },
+      { id: 'i2538', invoiceNumber: 'INV-2538', totalAmount: 32400, mandiRatePer40kg: 16000, saleRatePer40kg: 16200, netWeightKg: 80, invoiceDate: '2026-12-02', isVoid: false, chargesTotal: 0, createdAt: '2026-12-02T11:30' },
+      { id: 'i2539', invoiceNumber: 'INV-2539', totalAmount: 28750, mandiRatePer40kg: 16000, saleRatePer40kg: 16200, netWeightKg: 71, invoiceDate: '2026-12-02', isVoid: false, chargesTotal: 0, createdAt: '2026-12-02T12:00' },
+      { id: 'i2540', invoiceNumber: 'INV-2540', totalAmount: 32200, mandiRatePer40kg: 16000, saleRatePer40kg: 16100, netWeightKg: 80, invoiceDate: '2026-12-02', isVoid: false, chargesTotal: 0, createdAt: '2026-12-02T12:30' },
+      { id: 'i2541', invoiceNumber: 'INV-2541', totalAmount: 16100, mandiRatePer40kg: 16000, saleRatePer40kg: 16100, netWeightKg: 40, invoiceDate: '2026-12-02', isVoid: false, chargesTotal: 0, createdAt: '2026-12-02T13:00' },
+      { id: 'i2542', invoiceNumber: 'INV-2542', totalAmount: 63800, mandiRatePer40kg: 16000, saleRatePer40kg: 16000, netWeightKg: 158, invoiceDate: '2026-12-02', isVoid: false, chargesTotal: 600, createdAt: '2026-12-02T13:30' },
+      { id: 'i2543', invoiceNumber: 'INV-2543', totalAmount: 40100, mandiRatePer40kg: 16000, saleRatePer40kg: 16200, netWeightKg: 99, invoiceDate: '2026-12-02', isVoid: false, chargesTotal: 5, createdAt: '2026-12-02T14:00' },
+      { id: 'i2544', invoiceNumber: 'INV-2544', totalAmount: 20650, mandiRatePer40kg: 16000, saleRatePer40kg: 16200, netWeightKg: 51, invoiceDate: '2026-12-02', isVoid: false, chargesTotal: 0, createdAt: '2026-12-02T14:30' },
+      { id: 'i2545', invoiceNumber: 'INV-2545', totalAmount: 53650, mandiRatePer40kg: 16000, saleRatePer40kg: 16000, netWeightKg: 133, invoiceDate: '2026-12-02', isVoid: false, chargesTotal: 450, createdAt: '2026-12-02T15:00' },
+    ].map(fifoInv);
+    const purs = [
+      { id: 'p118', totalAmount: 225200, ratePer40kg: 16000, netWeightKg: 563, purchaseDate: '2026-12-01', isVoid: false, createdAt: '2026-12-01' },
+      { id: 'p119', totalAmount: 308100, ratePer40kg: 15800, netWeightKg: 780, purchaseDate: '2026-12-02', isVoid: false, createdAt: '2026-12-02' },
+    ].map(fifoPur);
+    const r = computeFifoProfit(invs, purs);
+    const today = r.perInvoice.filter((x) => x.invoiceDate === '2026-12-02');
+    const sale = today.reduce((s, x) => s + x.revenue, 0);
+    const cogs = today.reduce((s, x) => s + x.cogs, 0);
+    const profit = today.reduce((s, x) => s + x.profit, 0);
+    const passed = sale === 316000 && cogs === 308100 && profit === 7900 && !r.totals.isEstimate;
+    results.push({
+      testName: 'Live 2 Dec 2026: sale 316000 - purchase 308100 = profit 7900',
+      passed,
+      details: `Expected sale 316000, cogs 308100, profit 7900 -> Got sale ${sale}, cogs ${cogs}, profit ${profit}`
+    });
+  }
+
+  // Test 18: LIVE 30 Nov 2026 case (compact) — 707 kg sold, Rs 296,450, but
+  // only PUR-117 bought that day: 706 kg @ 16,000 = Rs 282,400. Per-kg
+  // costing gave 707 x 400 = 282,800 (Rs 400 over the bill); the day-bills
+  // cap gives COGS 282,400 / profit 14,050.
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const fifoPur = (o: Record<string, unknown>) => o as unknown as Purchase;
+    const r = computeFifoProfit(
+      [fifoInv({ id: 'i1', invoiceNumber: 'INV-30NOV', totalAmount: 296450, mandiRatePer40kg: 16400, saleRatePer40kg: 16771, netWeightKg: 707, invoiceDate: '2026-11-30', isVoid: false, chargesTotal: 0, createdAt: '2026-11-30' })],
+      [fifoPur({ id: 'p117', totalAmount: 282400, ratePer40kg: 16000, netWeightKg: 706, purchaseDate: '2026-11-30', isVoid: false, createdAt: '2026-11-30' })]
+    );
+    const passed = r.totals.profit === 14050 && r.totals.cogs === 282400 && !r.totals.isEstimate;
+    results.push({
+      testName: 'Live 30 Nov 2026: sale 296450 - purchase 282400 = profit 14050',
+      passed,
+      details: `Expected profit 14050, cogs 282400 -> Got profit ${r.totals.profit}, cogs ${r.totals.cogs}`
+    });
+  }
+
+  // Test 19: CLIENT'S CARD (9 Dec 2026) — bought 842 kg for Rs 324,170,
+  // sold 839 kg for Rs 347,300. Profit = 347,300 − 324,170 = 23,130;
+  // shortage 3 kg; per-kg rate = 324,170 / 842 = Rs 385.00 exactly
+  // (842 × 385 = 324,170), so the 3 kg cost Rs 1,155 — the card prints
+  // 1,154, which is Re 1 short; the software shows the exact 1,155.
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const fifoPur = (o: Record<string, unknown>) => o as unknown as Purchase;
+    const s = computePurchaseSaleSummary(
+      [
+        fifoInv({ id: 'i1', invoiceNumber: 'INV-1', totalAmount: 200000, netWeightKg: 500, invoiceDate: '2026-12-09', isVoid: false }),
+        fifoInv({ id: 'i2', invoiceNumber: 'INV-2', totalAmount: 147300, netWeightKg: 339, invoiceDate: '2026-12-09', isVoid: false }),
+      ],
+      [
+        fifoPur({ id: 'p1', totalAmount: 324170, ratePer40kg: 15400, netWeightKg: 842, purchaseDate: '2026-12-09', isVoid: false }),
+      ],
+      '2026-12-09',
+      '2026-12-09'
+    );
+    const passed =
+      s.purchasePayment === 324170 && s.purchaseKg === 842 &&
+      s.saleTotal === 347300 && s.saleKg === 839 &&
+      s.profit === 23130 && s.shortageKg === 3 && s.excessKg === 0 &&
+      s.avgPurchaseRatePerKg === 385 && s.shortageCost === 1155 && !s.isEstimate;
+    results.push({
+      testName: "Client card: bought 842kg/324170, sold 839kg/347300 -> profit 23130, shortage 3kg = Rs 1155",
+      passed,
+      details: `Expected profit 23130, shortage 3kg, cost 1155 -> Got profit ${s.profit}, shortage ${s.shortageKg}kg, cost ${s.shortageCost}`
+    });
+  }
+
+  // Test 20: CLIENT'S VOICE-NOTE EXAMPLE — bought 10 maund (400 kg)
+  // @ Rs 16,000/40kg = Rs 160,000; sold 9 maund 38 kg (398 kg)
+  // @ Rs 17,000/40kg = Rs 169,150. Profit 9,150; shortage 2 kg
+  // @ Rs 400/kg = Rs 800.
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const fifoPur = (o: Record<string, unknown>) => o as unknown as Purchase;
+    const s = computePurchaseSaleSummary(
+      [fifoInv({ id: 'i1', invoiceNumber: 'INV-1', totalAmount: 169150, netWeightKg: 398, invoiceDate: '2026-12-09', isVoid: false })],
+      [fifoPur({ id: 'p1', totalAmount: 160000, ratePer40kg: 16000, netWeightKg: 400, purchaseDate: '2026-12-09', isVoid: false })],
+      '2026-12-09',
+      '2026-12-09'
+    );
+    const passed =
+      s.profit === 9150 && s.shortageKg === 2 && s.excessKg === 0 &&
+      s.avgPurchaseRatePerKg === 400 && s.shortageCost === 800 && !s.isEstimate;
+    results.push({
+      testName: 'Voice-note example: bought 10 mann (400kg), sold 9 mann 38kg -> shortage 2kg = Rs 800',
+      passed,
+      details: `Expected profit 9150, shortage 2kg, cost 800 -> Got profit ${s.profit}, shortage ${s.shortageKg}kg, cost ${s.shortageCost}`
+    });
+  }
+
+  // Test 21: SOLD MORE THAN BOUGHT — bought 500 kg (Rs 200,000), sold
+  // 520 kg (Rs 220,000). No shortage, excess 20 kg, shortage cost 0,
+  // profit = sale − bills = 20,000.
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const fifoPur = (o: Record<string, unknown>) => o as unknown as Purchase;
+    const s = computePurchaseSaleSummary(
+      [fifoInv({ id: 'i1', invoiceNumber: 'INV-1', totalAmount: 220000, netWeightKg: 520, invoiceDate: '2026-12-09', isVoid: false })],
+      [fifoPur({ id: 'p1', totalAmount: 200000, ratePer40kg: 16000, netWeightKg: 500, purchaseDate: '2026-12-09', isVoid: false })],
+      '2026-12-09',
+      '2026-12-09'
+    );
+    const passed =
+      s.profit === 20000 && s.shortageKg === 0 && s.excessKg === 20 &&
+      s.shortageCost === 0 && !s.isEstimate;
+    results.push({
+      testName: 'Excess sale: sold 520kg vs bought 500kg -> shortage 0, excess 20kg',
+      passed,
+      details: `Expected shortage 0, excess 20kg, profit 20000 -> Got shortage ${s.shortageKg}, excess ${s.excessKg}kg, profit ${s.profit}`
+    });
+  }
+
+  // Test 22: NO PURCHASE IN RANGE — sales only. Profit is just the sale
+  // figure, flagged isEstimate so the UI never presents it as real profit.
+  {
+    const fifoInv = (o: Record<string, unknown>) => o as unknown as Invoice;
+    const s = computePurchaseSaleSummary(
+      [fifoInv({ id: 'i1', invoiceNumber: 'INV-1', totalAmount: 50000, netWeightKg: 120, invoiceDate: '2026-12-09', isVoid: false })],
+      [],
+      '2026-12-09',
+      '2026-12-09'
+    );
+    const passed =
+      s.purchasePayment === 0 && s.purchaseKg === 0 && s.saleTotal === 50000 &&
+      s.profit === 50000 && s.shortageKg === 0 && s.avgPurchaseRatePerKg === 0 &&
+      s.shortageCost === 0 && s.isEstimate;
+    results.push({
+      testName: 'No purchase in range: profit = sale figure, flagged as estimate',
+      passed,
+      details: `Expected isEstimate true, profit 50000 -> Got isEstimate ${s.isEstimate}, profit ${s.profit}`
+    });
+  }
+
+  // Test 23: PERIOD RANGES anchored on today (2026-12-09, PKT).
+  {
+    const t = getPurchaseSalePeriodRange('today', '2026-12-09');
+    const w = getPurchaseSalePeriodRange('week', '2026-12-09');
+    const m = getPurchaseSalePeriodRange('month', '2026-12-09');
+    const c = getPurchaseSalePeriodRange('custom', '2026-12-09', '2026-11-25', '2026-11-30');
+    const cr = getPurchaseSalePeriodRange('custom', '2026-12-09', '2026-11-30', '2026-11-25');
+    const passed =
+      t.startDate === '2026-12-09' && t.endDate === '2026-12-09' &&
+      w.startDate === '2026-12-03' && w.endDate === '2026-12-09' &&
+      m.startDate === '2026-12-01' && m.endDate === '2026-12-09' &&
+      c.startDate === '2026-11-25' && c.endDate === '2026-11-30' &&
+      cr.startDate === '2026-11-25' && cr.endDate === '2026-11-30';
+    results.push({
+      testName: 'Period ranges: today/week(7d)/month/custom (+reversed custom swaps)',
+      passed,
+      details: `Expected week 2026-12-03..09, month 2026-12-01..09 -> Got week ${w.startDate}..${w.endDate}, month ${m.startDate}..${m.endDate}`
     });
   }
 

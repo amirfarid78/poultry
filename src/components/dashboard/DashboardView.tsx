@@ -13,7 +13,7 @@ import {
   LedgerEntry,
   Purchase
 } from '../../types';
-import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, todayPKT } from '../../utils/calculations';
+import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, todayPKT, type ShortageDisposition } from '../../utils/calculations';
 import { downloadFile } from '../../utils/exportImport';
 import { useBusiness } from '../../context/BusinessContext';
 import { 
@@ -141,13 +141,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Signed number helper: a negative spread must render "-200", never "+-200".
   const signed = (v: number) => `${v >= 0 ? '+' : '-'}${Math.abs(v).toLocaleString()}`;
   // Profit today — SIMPLE: sale − purchase. Each invoice's profit is its
-  // total sale value minus the ACTUAL purchase cost of the kg sold (FIFO
-  // lots; e.g. buy 1 Mann @ 12,000, sell @ 20,000 → profit 8,000). The
-  // display shows one number with its two parts (Sale − Purchase); the
-  // mandi rate is only a reference, never the cost basis. Rows with no
-  // purchase lot left are costed at the latest purchase rate (mandi only
-  // when no purchase exists) and flagged isEstimate (labelled, never
-  // invented).
+  // total sale value minus the ACTUAL purchase cost of the kg sold: the
+  // latest purchase rate on/before the sale date (e.g. buy 1 Mann @
+  // 12,000, sell @ 20,000 → profit 8,000). The display shows one number
+  // with its two parts (Sale − Purchase); the mandi rate is only a
+  // reference, never the cost basis. Rows with no purchase at all are
+  // costed at the mandi rate and flagged isEstimate (labelled, never
+  // invented). And when a day's sales exceed what was bought that day,
+  // the day's purchase is that day's purchase bills (see
+  // computeFifoProfit) — so the card always agrees with Suppliers Khata.
   const fifoProfit = computeFifoProfit(liveInvoices, purchases);
   const todayProfitRows = fifoProfit.perInvoice.filter((r) => r.invoiceDate === todayStr);
   const estimatedProfitToday = todayProfitRows.reduce((s, r) => s + r.profit, 0);
@@ -164,6 +166,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Rs 17,126 on 29 Nov — against today's mandi, showing +726 instead
   // of the true +125.)
   const mandiMarginSpread = todayAvgSaleRate - todayMandiRate;
+
+  // --- Purchase-Sale-Profit card (client's design, 9 Dec 2026) ---
+  // Period selector: today / last 7 days / this month / custom range.
+  // Profit = total sale − total purchase payment for the period (the
+  // client's own check against Suppliers Khata); shortage = bought −
+  // sold kg, costed at the period's weighted-average purchase rate.
+  // The shortage disposition (wastage / loss / negative stock) only
+  // classifies the shortage and labels its cost — the cost is already
+  // inside the purchase payment, so it is never subtracted from profit
+  // twice. The choice is saved on this device only (localStorage).
+  const [psPeriod, setPsPeriod] = useState<'today' | 'week' | 'month' | 'custom'>('today');
+  const [psCustomFrom, setPsCustomFrom] = useState<string>(todayStr);
+  const [psCustomTo, setPsCustomTo] = useState<string>(todayStr);
+  const [shortageDisposition, setShortageDisposition] = useState<ShortageDisposition>(() => {
+    try {
+      const saved = localStorage.getItem('murgh_mandi_shortage_disposition');
+      return saved === 'loss' || saved === 'negative' ? saved : 'wastage';
+    } catch {
+      return 'wastage';
+    }
+  });
+  const changeDisposition = (d: ShortageDisposition) => {
+    setShortageDisposition(d);
+    try { localStorage.setItem('murgh_mandi_shortage_disposition', d); } catch { /* device storage unavailable */ }
+  };
+  const livePurchases = (purchases ?? []).filter((p) => !p.isVoid);
+  const psRange = getPurchaseSalePeriodRange(psPeriod, todayStr, psCustomFrom, psCustomTo);
+  const ps = computePurchaseSaleSummary(liveInvoices, livePurchases, psRange.startDate, psRange.endDate);
+  // Per-kg purchase rate, shown rounded ("تقریباً" when it has a fraction).
+  const psAvgRateRounded = Math.round(ps.avgPurchaseRatePerKg);
+  const psAvgRateApprox = ps.purchaseKg > 0 && Math.abs(ps.avgPurchaseRatePerKg - psAvgRateRounded) > 0.005;
+  const psRangeLabel = psRange.startDate === psRange.endDate
+    ? psRange.startDate
+    : `${psRange.startDate} — ${psRange.endDate}`;
+  const psPeriodLabel = psPeriod === 'today'
+    ? (isUrdu ? 'آج' : 'Today')
+    : psPeriod === 'week'
+      ? (isUrdu ? 'پچھلے 7 دن' : 'Last 7 days')
+      : psPeriod === 'month'
+        ? (isUrdu ? 'اس مہینہ' : 'This month')
+        : (isUrdu ? 'اپنی مرضی' : 'Custom');
+  const psDispositionLabel = shortageDisposition === 'wastage'
+    ? (isUrdu ? 'ضائع' : 'Wastage')
+    : shortageDisposition === 'loss'
+      ? (isUrdu ? 'نقصان' : 'Loss')
+      : (isUrdu ? 'منفی اسٹاک' : 'Negative stock');
+
   const URDU_WEEKDAYS = ['اتوار', 'پیر', 'منگل', 'بدھ', 'جمعرات', 'جمعہ', 'ہفتہ'];
   const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const dayLabel = (dateStr: string, i: number): string => {
@@ -533,6 +582,208 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {isUrdu ? 'اسٹاک چیک' : 'Details'}
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* PURCHASE-SALE-PROFIT CARD — client's design (9 Dec 2026):
+          1. منافع کا حساب  2. مال کا حساب  3. مال کی پیمنٹ اور نقصان.
+          Profit = total sale − total purchase payment for the chosen
+          period. The shortage's cost is shown for visibility only — it
+          is already inside the purchase payment. */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        {/* Navy title bar, like the client's card */}
+        <div className="bg-[#0a2a5e] px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-white">
+            <TrendingUp className="w-5 h-5" />
+            <h3 className="text-base font-black">
+              {isUrdu ? 'روزانہ خرید و فروخت کا حساب' : 'Purchase & Sale Account'}
+            </h3>
+            <span className="text-[11px] font-bold bg-white/15 text-white px-2 py-0.5 rounded-full">
+              {psPeriodLabel} · {psRangeLabel}
+            </span>
+          </div>
+          {/* Period selector: today / week / month / custom */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              ['today', isUrdu ? 'آج' : 'Today'],
+              ['week', isUrdu ? 'پچھلے 7 دن' : 'Last 7 days'],
+              ['month', isUrdu ? 'اس مہینہ' : 'This month'],
+              ['custom', isUrdu ? 'اپنی مرضی' : 'Custom'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setPsPeriod(key)}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold transition ${
+                  psPeriod === key
+                    ? 'bg-emerald-500 text-white shadow'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-4 sm:p-5 space-y-4">
+          {/* Custom range pickers */}
+          {psPeriod === 'custom' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="font-bold text-slate-700">{isUrdu ? 'سے:' : 'From:'}</label>
+              <input
+                type="date"
+                value={psCustomFrom}
+                max={psCustomTo}
+                onChange={(e) => setPsCustomFrom(e.target.value)}
+                className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-800 focus:ring-2 focus:ring-emerald-500"
+              />
+              <label className="font-bold text-slate-700">{isUrdu ? 'تک:' : 'To:'}</label>
+              <input
+                type="date"
+                value={psCustomTo}
+                min={psCustomFrom}
+                onChange={(e) => setPsCustomTo(e.target.value)}
+                className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-800 focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          )}
+
+          {/* 1 — Profit */}
+          <div className="rounded-2xl border border-emerald-200 overflow-hidden">
+            <div className="bg-emerald-700 text-white text-sm font-black px-4 py-2 text-center">
+              {isUrdu ? '1- منافع کا حساب' : '1 — Profit Calculation'}
+            </div>
+            <div className="divide-y divide-slate-100 text-sm">
+              <div className="flex items-center justify-between px-4 py-2.5">
+                <span className="text-slate-700 font-semibold">{isUrdu ? 'خریداری کی پیمنٹ' : 'Purchase payment'}</span>
+                <span className="font-mono font-bold text-slate-900">Rs {ps.purchasePayment.toLocaleString()}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-2.5">
+                <span className="text-slate-700 font-semibold">{isUrdu ? 'کل فروخت' : 'Total sale'}</span>
+                <span className="font-mono font-bold text-slate-900">Rs {ps.saleTotal.toLocaleString()}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-2.5 bg-emerald-100">
+                <span className="text-emerald-900 font-black flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" />
+                  {isUrdu ? 'کل منافع' : 'Total profit'}
+                </span>
+                <span className="font-mono font-black text-emerald-800 text-base">Rs {ps.profit.toLocaleString()}</span>
+              </div>
+              {ps.isEstimate && (
+                <div className="px-4 py-2 bg-amber-50 text-amber-800 text-xs font-semibold">
+                  {isUrdu
+                    ? 'اس مدت میں کوئی خریداری درج نہیں — یہ صرف فروخت کی رقم ہے، اصل منافع نہیں (تخمینہ)۔'
+                    : 'No purchase recorded in this period — this is just the sale figure, not real profit (estimate).'}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 2 — Stock */}
+          <div className="rounded-2xl border border-blue-200 overflow-hidden">
+            <div className="bg-blue-800 text-white text-sm font-black px-4 py-2 text-center">
+              {isUrdu ? '2- مال کا حساب' : '2 — Stock Account'}
+            </div>
+            <div className="divide-y divide-slate-100 text-sm">
+              <div className="flex items-center justify-between px-4 py-2.5">
+                <span className="text-slate-700 font-semibold">{isUrdu ? 'خریدا ہوا مال' : 'Purchased stock'}</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {ps.purchaseKg.toLocaleString()} {isUrdu ? 'کلو' : 'kg'}{' '}
+                  <span className="text-slate-500 font-normal">= {(ps.purchaseKg / 40).toFixed(1)} {isUrdu ? 'من' : 'Mann'}</span>
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-2.5">
+                <span className="text-slate-700 font-semibold">{isUrdu ? 'آگے فروخت کیا مال' : 'Sold stock'}</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {ps.saleKg.toLocaleString()} {isUrdu ? 'کلو' : 'kg'}{' '}
+                  <span className="text-slate-500 font-normal">= {(ps.saleKg / 40).toFixed(1)} {isUrdu ? 'من' : 'Mann'}</span>
+                </span>
+              </div>
+              {ps.excessKg > 0 ? (
+                <div className="flex items-center justify-between px-4 py-2.5 bg-emerald-50">
+                  <span className="text-emerald-900 font-bold">{isUrdu ? 'اضافی فروخت (پرانے اسٹاک سے)' : 'Excess sale (from opening stock)'}</span>
+                  <span className="font-mono font-bold text-emerald-800">{ps.excessKg.toLocaleString()} {isUrdu ? 'کلو' : 'kg'}</span>
+                </div>
+              ) : (
+                <div className={`flex items-center justify-between px-4 py-2.5 ${ps.shortageKg > 0 ? 'bg-rose-100' : ''}`}>
+                  <span className={`font-bold ${ps.shortageKg > 0 ? 'text-rose-900' : 'text-slate-700'}`}>{isUrdu ? 'مال کا نقصان' : 'Stock shortage'}</span>
+                  <span className={`font-mono font-bold ${ps.shortageKg > 0 ? 'text-rose-800' : 'text-slate-900'}`}>{ps.shortageKg.toLocaleString()} {isUrdu ? 'کلو' : 'kg'}</span>
+                </div>
+              )}
+            </div>
+            {/* Shortage disposition: waste / loss / negative stock */}
+            <div className="px-4 py-3 bg-slate-50 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-bold text-slate-700">{isUrdu ? 'کمی کی نوعیت:' : 'Shortage goes to:'}</span>
+                {([
+                  ['wastage', isUrdu ? 'ضائع' : 'Wastage'],
+                  ['loss', isUrdu ? 'نقصان' : 'Loss'],
+                  ['negative', isUrdu ? 'منفی اسٹاک' : 'Negative stock'],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    onClick={() => changeDisposition(key)}
+                    className={`px-3 py-1.5 rounded-full font-bold transition ${
+                      shortageDisposition === key
+                        ? 'bg-rose-600 text-white shadow'
+                        : 'bg-white border border-slate-300 text-slate-700 hover:border-rose-400'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1.5">
+                {isUrdu
+                  ? `کمی (${ps.shortageKg.toLocaleString()} کلو) "${psDispositionLabel}" میں ڈالی گئی ہے — اس کی قیمت نیچے اسی نام سے دکھائی گئی ہے۔`
+                  : `The shortage (${ps.shortageKg.toLocaleString()} kg) is classed as "${psDispositionLabel}" — its cost is shown under that head below.`}
+              </p>
+            </div>
+            {ps.shortageKg > 0 && (
+              <div className="px-4 py-2 bg-rose-700 text-white text-center text-sm font-black">
+                {isUrdu ? `مال کی کمی: ${ps.shortageKg.toLocaleString()} کلو` : `Stock shortage: ${ps.shortageKg.toLocaleString()} kg`}
+              </div>
+            )}
+          </div>
+
+          {/* 3 — Payment & loss */}
+          <div className="rounded-2xl border border-purple-200 overflow-hidden">
+            <div className="bg-purple-800 text-white text-sm font-black px-4 py-2 text-center">
+              {isUrdu ? '3- مال کی پیمنٹ اور نقصان' : '3 — Payment & Loss on Stock'}
+            </div>
+            <div className="divide-y divide-slate-100 text-sm">
+              <div className="flex items-center justify-between px-4 py-2.5">
+                <span className="text-slate-700 font-semibold">{isUrdu ? 'کل خریداری کی پیمنٹ' : 'Total purchase payment'}</span>
+                <span className="font-mono font-bold text-slate-900">Rs {ps.purchasePayment.toLocaleString()}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-2.5">
+                <span className="text-slate-700 font-semibold">{isUrdu ? 'فی کلو خریداری قیمت' : 'Purchase rate per kg'}</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {ps.purchaseKg > 0
+                    ? `${psAvgRateApprox ? (isUrdu ? 'تقریباً ' : 'approx. ') : ''}Rs ${psAvgRateRounded.toLocaleString()}`
+                    : '—'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-2.5">
+                <span className="text-slate-700 font-semibold">{isUrdu ? `${ps.shortageKg.toLocaleString()} کلو مال کی قیمت` : `Cost of ${ps.shortageKg.toLocaleString()} kg stock`}</span>
+                <span className="font-mono font-bold text-slate-900">Rs {ps.shortageCost.toLocaleString()}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-2.5 bg-rose-50">
+                <span className="text-rose-900 font-black">
+                  {isUrdu
+                    ? shortageDisposition === 'wastage' ? 'ضائع مال کا مالی نقصان' : shortageDisposition === 'loss' ? 'مال کا مالی نقصان' : 'منفی اسٹاک کی قیمت'
+                    : shortageDisposition === 'wastage' ? 'Financial loss — wastage' : shortageDisposition === 'loss' ? 'Financial loss on stock' : 'Value of negative stock'}
+                </span>
+                <span className="font-mono font-black text-rose-800 text-base">Rs {ps.shortageCost.toLocaleString()}</span>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-500">
+            {isUrdu
+              ? 'منافع = کل فروخت − کل خریداری کی پیمنٹ۔ کمی کی قیمت خریداری میں پہلے ہی شامل ہے، اس لیے منافع سے دوبارہ نہیں کاٹی گئی — یہ صرف معلومات کے لیے دکھائی گئی ہے۔'
+              : 'Profit = total sale − total purchase payment. The shortage cost is already inside the purchase payment, so it is not deducted from profit again — shown for information only.'}
+          </p>
         </div>
       </div>
 

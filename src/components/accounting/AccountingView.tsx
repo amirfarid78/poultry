@@ -406,9 +406,11 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   // balances are never maintained by daily flows (they showed Rs 0 revenue
   // despite real sales), so revenue/COGS/expenses come from invoices,
   // purchases and expense vouchers directly. Net MUST equal the lines shown.
-  // COGS is the FIFO cost of the goods ACTUALLY SOLD — not Σ all purchases
-  // (stock still in the sheds is not a cost). Mortality is a separate loss
-  // line, not part of COGS: dead birds were never sold.
+  // COGS is the latest-rate cost of the goods ACTUALLY SOLD — not Σ all
+  // purchases (stock still in the sheds is not a cost). On a day where
+  // more is sold than bought, that day's COGS is the day's purchase bills
+  // (see computeFifoProfit) — the excess kg came from older stock.
+  // Mortality is a separate loss line, not part of COGS: dead birds were never sold.
   const liveInvoices = invoices.filter((i) => !i.isVoid);
   const fifoProfit = computeFifoProfit(liveInvoices, purchases);
   const totalRevenue = liveInvoices.reduce((s, i) => s + (i.totalAmount || 0), 0);

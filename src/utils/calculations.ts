@@ -430,6 +430,16 @@ export interface FifoProfitResult {
  * @ Rs 20,000 → cost 12,000, purchaseSaving 3,000, saleMargin 5,000,
  * profit 8,000.
  *
+ * Day-bills cap (2 Dec 2026): when a day's sales exceed what was bought
+ * that day, the excess kg came from older stock — but the client's daily
+ * check is sale − that day's purchase bills (Suppliers Khata), so the
+ * day's COGS is the day's purchase bills, scaled pro-rata across that
+ * day's invoices (rounding residual on the largest row, so the day total
+ * is exact). Proven live: 2 Dec sold 782 kg vs 780 kg bought @ 15,800
+ * (PUR-119, Rs 308,100) — per-kg costing gave 308,890, Rs 790 over the
+ * bill; 30 Nov sold 707 kg vs 706 kg @ 16,000 (PUR-117, Rs 282,400) —
+ * Rs 400 over. Days where sold <= bought are untouched.
+ *
  * Voided invoices are excluded. Mortality is NOT in COGS (it is not a
  * sale) — it is expensed separately via the Dr 5040 mortality JV.
  * `liveInvoices` should already exclude voided invoices; the helper
@@ -441,7 +451,7 @@ export function computeFifoProfit(
 ): FifoProfitResult {
   // Live purchases, chronological: the latest rate on/before a sale date
   // is the last entry with date <= that date.
-  const sorted: { date: string; createdAt: string; kg: number; ratePer40kg: number }[] = (
+  const sorted: { date: string; createdAt: string; kg: number; ratePer40kg: number; total: number }[] = (
     purchases ?? []
   )
     .filter((p) => !p.isVoid && (p.netWeightKg || 0) > 0 && (p.ratePer40kg || 0) > 0)
@@ -450,6 +460,7 @@ export function computeFifoProfit(
       createdAt: p.createdAt || '',
       kg: p.netWeightKg || 0,
       ratePer40kg: p.ratePer40kg || 0,
+      total: Math.round(p.totalAmount || 0),
     }))
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
 
@@ -464,7 +475,9 @@ export function computeFifoProfit(
   // Purchases are chronological; rateEnd only grows as invoices advance:
   // sorted[0..rateEnd) were bought on or before the current invoice date.
   let rateEnd = 0;
-  const perInvoice: FifoInvoiceProfit[] = [];
+  // Raw rows first — the day-bills adjustment below needs each day's totals
+  // before any row is finalised.
+  const rawRows: { row: FifoInvoiceProfit; rawCogs: number; rawSaving: number }[] = [];
 
   for (const inv of sales) {
     const kg = inv.netWeightKg || 0;
@@ -484,21 +497,80 @@ export function computeFifoProfit(
     // saleMargin is the remainder so saving + margin + charges == profit
     // exactly (up to rounding) in every display.
     const saleMargin = profit - charges - purchaseSaving;
-    perInvoice.push({
-      invoiceId: inv.id,
-      invoiceNumber: inv.invoiceNumber,
-      invoiceDate: inv.invoiceDate,
-      kg,
-      revenue,
-      birdRevenue: revenue - charges,
-      charges,
-      cogs,
-      profit,
-      purchaseSaving,
-      saleMargin,
-      estimatedKg: isEstimate ? kg : 0,
-      isEstimate,
+    rawRows.push({
+      row: {
+        invoiceId: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        invoiceDate: inv.invoiceDate,
+        kg,
+        revenue,
+        birdRevenue: revenue - charges,
+        charges,
+        cogs,
+        profit,
+        purchaseSaving,
+        saleMargin,
+        estimatedKg: isEstimate ? kg : 0,
+        isEstimate,
+      },
+      rawCogs,
+      rawSaving,
     });
+  }
+
+  // Day-bills rule (proven live 2 Dec 2026): when a day's sales exceed what
+  // was bought that day, the excess kg came from older stock — but the
+  // client's daily check is sale − that day's purchase bills (Suppliers
+  // Khata). Per-kg costing charges the excess kg at today's latest rate
+  // and overshoots the bills: 2 Dec sold 782 kg vs 780 kg bought @ 15,800
+  // (PUR-119, Rs 308,100) → COGS 308,890, Rs 790 over the bill; 30 Nov
+  // sold 707 kg vs 706 kg @ 16,000 (PUR-117, Rs 282,400) → Rs 400 over.
+  // So on such a day the day's COGS is the day's purchase bills, scaled
+  // pro-rata across that day's rows, with the rounding residual put on the
+  // largest row so the day total is exact. Days where sold <= bought are
+  // untouched (unsold kg stay in stock, costed when sold later), and days
+  // with no purchase at all keep the mandi-proxy estimate.
+  const perInvoice: FifoInvoiceProfit[] = [];
+  const rowsByDay = new Map<string, typeof rawRows>();
+  for (const entry of rawRows) {
+    const day = rowsByDay.get(entry.row.invoiceDate) ?? [];
+    day.push(entry);
+    rowsByDay.set(entry.row.invoiceDate, day);
+  }
+  for (const [dateStr, dayRows] of rowsByDay) {
+    const dayPurchases = sorted.filter((p) => p.date === dateStr);
+    const dayPurchasedKg = dayPurchases.reduce((s, p) => s + p.kg, 0);
+    const dayBills = dayPurchases.reduce((s, p) => s + p.total, 0);
+    const daySoldKg = dayRows.reduce((s, e) => s + e.row.kg, 0);
+    const dayRawCogs = dayRows.reduce((s, e) => s + e.rawCogs, 0);
+    if (daySoldKg > dayPurchasedKg && dayBills > 0 && dayRawCogs > 0) {
+      const scale = dayBills / dayRawCogs;
+      const scaled = dayRows.map((e) => ({
+        row: e.row,
+        cogs: Math.round(e.rawCogs * scale),
+        saving: Math.round(e.rawSaving * scale),
+      }));
+      // Rounding residual goes on the largest row: the day total must equal
+      // the bills exactly, or the client's check fails by a rupee or two.
+      const residual = dayBills - scaled.reduce((s, x) => s + x.cogs, 0);
+      if (residual !== 0) {
+        let largest = scaled[0];
+        for (const x of scaled) if (x.cogs > largest.cogs) largest = x;
+        largest.cogs += residual;
+      }
+      for (const { row, cogs, saving } of scaled) {
+        const profit = row.revenue - cogs;
+        perInvoice.push({
+          ...row,
+          cogs,
+          profit,
+          purchaseSaving: saving,
+          saleMargin: profit - row.charges - saving,
+        });
+      }
+    } else {
+      for (const e of dayRows) perInvoice.push(e.row);
+    }
   }
 
   const totals: FifoProfitTotals = {
@@ -527,4 +599,130 @@ export function computeFifoProfit(
   };
 
   return { perInvoice, totals, closingStock };
+}
+
+/**
+ * Dashboard "خرید و فروخت کا حساب" card (client's design, 9 Dec 2026):
+ * one section, three blocks, for a chosen period (day / week / month /
+ * custom range):
+ *   1. منافع کا حساب — purchase payment, total sale, profit.
+ *   2. مال کا حساب — purchased kg, sold kg, shortage kg.
+ *   3. مال کی پیمنٹ اور نقصان — purchase payment, per-kg purchase rate,
+ *      cost of the short kg, financial loss of the shortage.
+ *
+ * Profit here is the CLIENT's definition, exactly as on their card:
+ * profit = total sale − total purchase payment for the period (the same
+ * check they do against Suppliers Khata). It is NOT the per-kg COGS
+ * profit of computeFifoProfit / KPI 7: when sold kg < bought kg, the
+ * unsold kg stay in stock, so per-kg costing would give a higher profit
+ * (sale − soldKg × rate) while this card gives sale − purchase bills.
+ * Example from the client's card: bought 842 kg for Rs 324,170, sold
+ * 839 kg for Rs 347,300 → profit Rs 23,130.
+ *
+ * Shortage = purchased kg − sold kg (net weights on both sides; purchase
+ * mortality is already excluded from netWeightKg). The shortage's cost
+ * is shortageKg × weighted-average purchase rate for the period, rounded
+ * to the rupee. That cost is ALREADY inside the purchase payment, so it
+ * is shown for visibility and is NOT subtracted from profit again —
+ * subtracting it would double-count it. (The client's card itself shows
+ * it as a separate line under the profit, not deducted from it.)
+ *
+ * Note on the card's own arithmetic: it prints the 3 kg cost as Rs 1,154,
+ * but 842 kg × Rs 385/kg = Rs 324,170 exactly, so the true per-kg rate
+ * is Rs 385.00 and 3 kg = Rs 1,155. The software shows the exact 1,155.
+ *
+ * When sold kg exceeds bought kg, shortage is 0 and the excess is
+ * reported separately (covered from opening stock). When the period has
+ * sales but no purchase at all, isEstimate is true — profit is just the
+ * sale figure and the UI must say so, never present it as a real profit.
+ */
+export type ShortageDisposition = 'wastage' | 'loss' | 'negative';
+
+export interface PurchaseSaleSummary {
+  startDate: string; // YYYY-MM-DD (PKT)
+  endDate: string; // YYYY-MM-DD (PKT)
+  purchasePayment: number; // Σ live purchase totalAmount in range
+  purchaseKg: number; // Σ live purchase netWeightKg in range
+  saleTotal: number; // Σ live invoice totalAmount in range
+  saleKg: number; // Σ live invoice netWeightKg in range
+  profit: number; // saleTotal − purchasePayment
+  shortageKg: number; // max(0, purchaseKg − saleKg)
+  excessKg: number; // max(0, saleKg − purchaseKg)
+  avgPurchaseRatePerKg: number; // purchasePayment / purchaseKg, 0 if none
+  shortageCost: number; // round(shortageKg × avgPurchaseRatePerKg)
+  isEstimate: boolean; // sales exist but no purchase in the period
+}
+
+export function computePurchaseSaleSummary(
+  liveInvoices: Invoice[],
+  livePurchases: Purchase[],
+  startDate: string,
+  endDate: string
+): PurchaseSaleSummary {
+  const inRange = (d: string) => d >= startDate && d <= endDate;
+  const purchasePayment = (livePurchases ?? [])
+    .filter((p) => !p.isVoid && inRange(p.purchaseDate || ''))
+    .reduce((s, p) => s + Math.round(p.totalAmount || 0), 0);
+  const purchaseKg = (livePurchases ?? [])
+    .filter((p) => !p.isVoid && inRange(p.purchaseDate || ''))
+    .reduce((s, p) => s + (p.netWeightKg || 0), 0);
+  const saleTotal = (liveInvoices ?? [])
+    .filter((i) => !i.isVoid && inRange(i.invoiceDate || ''))
+    .reduce((s, i) => s + Math.round(i.totalAmount || 0), 0);
+  const saleKg = (liveInvoices ?? [])
+    .filter((i) => !i.isVoid && inRange(i.invoiceDate || ''))
+    .reduce((s, i) => s + (i.netWeightKg || 0), 0);
+
+  const profit = saleTotal - purchasePayment;
+  const shortageKg = Math.max(0, purchaseKg - saleKg);
+  const excessKg = Math.max(0, saleKg - purchaseKg);
+  const avgPurchaseRatePerKg = purchaseKg > 0 ? purchasePayment / purchaseKg : 0;
+  const shortageCost = Math.round(shortageKg * avgPurchaseRatePerKg);
+  const isEstimate = saleKg > 0 && purchaseKg <= 0;
+
+  return {
+    startDate,
+    endDate,
+    purchasePayment,
+    purchaseKg,
+    saleTotal,
+    saleKg,
+    profit,
+    shortageKg,
+    excessKg,
+    avgPurchaseRatePerKg,
+    shortageCost,
+    isEstimate,
+  };
+}
+
+export type PurchaseSalePeriod = 'today' | 'week' | 'month' | 'custom';
+
+/** Shift a YYYY-MM-DD date by whole days (UTC arithmetic — no PKT rollover). */
+export function shiftPKTDate(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  return new Date(Date.UTC(y, m - 1, d) + days * 86400000).toISOString().split('T')[0];
+}
+
+/**
+ * Date range for the purchase-sale card's period selector, anchored on
+ * today's PKT date: today = today only; week = last 7 days incl. today;
+ * month = 1st of the current month → today; custom = the chosen dates
+ * (swapped if given backwards, defaulting to today when blank).
+ */
+export function getPurchaseSalePeriodRange(
+  period: PurchaseSalePeriod,
+  todayStr: string,
+  customFrom?: string,
+  customTo?: string
+): { startDate: string; endDate: string } {
+  if (period === 'week') return { startDate: shiftPKTDate(todayStr, -6), endDate: todayStr };
+  if (period === 'month') return { startDate: todayStr.slice(0, 8) + '01', endDate: todayStr };
+  if (period === 'custom') {
+    const from = customFrom || todayStr;
+    const to = customTo || todayStr;
+    return from <= to ? { startDate: from, endDate: to } : { startDate: to, endDate: from };
+  }
+  return { startDate: todayStr, endDate: todayStr };
 }
