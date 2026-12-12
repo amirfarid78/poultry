@@ -1,5 +1,6 @@
-import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone } from './calculations';
-import type { Invoice, Purchase } from '../types';
+import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets } from './calculations';
+import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
+import type { Invoice, Purchase, LedgerEntry } from '../types';
 
 /**
  * Verification test runner for core poultry sales formulas
@@ -465,6 +466,74 @@ export function runAcceptanceTests() {
       testName: 'Period ranges: today/week(7d)/month/custom (+reversed custom swaps)',
       passed,
       details: `Expected week 2026-12-03..09, month 2026-12-01..09 -> Got week ${w.startDate}..${w.endDate}, month ${m.startDate}..${m.endDate}`
+    });
+  }
+
+  // Test 24: VOID-REVERSAL ROW DETECTION (client 12 Dec 2026: deleted
+  // duplicate receipt left a "VOID reversal / وائڈ واپسی" line in the
+  // khata that looked like a refund). Both client and server wordings,
+  // English and Urdu, must be detected; normal rows must not.
+  {
+    const passed =
+      isVoidReversalRow({ detail: 'VOID reversal (Deleted by user): payment REC-9204' }) &&
+      isVoidReversalRow({ detail: 'VOID reversal: payment REC-9204 (65000)' }) &&
+      isVoidReversalRow({ detailUrdu: 'وائڈ واپسی (صارف نے حذف کیا): ادائیگی REC-9204' }) &&
+      !isVoidReversalRow({ detail: 'Payment Received (cash)', detailUrdu: 'رقم وصولی (cash)' }) &&
+      !isVoidReversalRow({});
+    results.push({
+      testName: 'Void-reversal detection: EN/Urdu client+server rows yes, normal rows no',
+      passed,
+      details: `Expected all reversal wordings detected, normal rows not -> Got ${passed}`
+    });
+  }
+
+  // Test 25: AGING EXCLUDES THE VOID PAIR — Zaheer Khan live case
+  // (11 Dec 2026): balance 67,750, valid receipt 65,000 (balance 2,750),
+  // duplicate receipt 65,000 entered by form carry-over then deleted
+  // (original marked void + reversal debit row). Aging must show the
+  // real 2,750 outstanding, not 67,750.
+  {
+    const buckets = computeAgingBuckets(
+      [
+        { entryDate: '2026-12-10', debit: 67750, credit: 0, detail: 'Sale: 170.00 kg' },
+        { entryDate: '2026-12-11', debit: 0, credit: 65000, detail: 'Payment Received (cash)' },
+        { entryDate: '2026-12-11', debit: 0, credit: 65000, isVoid: true, detail: 'Payment Received (cash)' },
+        { entryDate: '2026-12-11', debit: 65000, credit: 0, detail: 'VOID reversal: payment REC-9204 (65000)' },
+      ],
+      '2026-12-12'
+    );
+    const passed =
+      buckets.current === 2750 && buckets.days8to15 === 0 &&
+      buckets.days16to30 === 0 && buckets.days30plus === 0;
+    results.push({
+      testName: 'Aging excludes void pair: Zaheer 67,750 - 65,000 receipt = 2,750 (not 67,750)',
+      passed,
+      details: `Expected current 2750 -> Got current ${buckets.current}, 8-15 ${buckets.days8to15}, 16-30 ${buckets.days16to30}, 30+ ${buckets.days30plus}`
+    });
+  }
+
+  // Test 26: KHATA FILTER HIDES REVERSAL ROWS by default (deleted mistake
+  // vanishes, totals stay clean); the voids audit filter shows both the
+  // voided original and its reversal.
+  {
+    const row = (o: Record<string, unknown>) => o as unknown as LedgerEntry;
+    const entries = [
+      row({ id: 'a', partyId: 'p1', entryDate: '2026-12-10', detail: 'Sale', detailUrdu: '', debit: 67750, credit: 0, createdAt: '2026-12-10T10:00:00Z' }),
+      row({ id: 'b', partyId: 'p1', entryDate: '2026-12-11', detail: 'Payment Received (cash)', detailUrdu: '', debit: 0, credit: 65000, createdAt: '2026-12-11T09:00:00Z' }),
+      row({ id: 'c', partyId: 'p1', entryDate: '2026-12-11', detail: 'Payment Received (cash)', detailUrdu: '', debit: 0, credit: 65000, isVoid: true, createdAt: '2026-12-11T09:05:00Z' }),
+      row({ id: 'd', partyId: 'p1', entryDate: '2026-12-11', detail: 'VOID reversal: payment REC-9204 (65000)', detailUrdu: 'وائڈ واپسی: ادائیگی REC-9204', debit: 65000, credit: 0, createdAt: '2026-12-11T20:00:00Z' }),
+    ];
+    const shown = filterLedgerEntries(entries, 'p1', { ...DEFAULT_LEDGER_FILTER });
+    const audit = filterLedgerEntries(entries, 'p1', { ...DEFAULT_LEDGER_FILTER, typeFilter: 'voids' });
+    const totalDebit = shown.reduce((s, e) => s + (e.debit || 0), 0);
+    const totalCredit = shown.reduce((s, e) => s + (e.credit || 0), 0);
+    const passed =
+      shown.length === 2 && totalDebit === 67750 && totalCredit === 65000 &&
+      audit.length === 2 && audit.some((e) => e.id === 'c') && audit.some((e) => e.id === 'd');
+    results.push({
+      testName: 'Khata filter: reversal hidden by default (totals 67,750/65,000), voids filter shows pair',
+      passed,
+      details: `Expected 2 shown + 2 audit -> Got ${shown.length} shown (D ${totalDebit} C ${totalCredit}), ${audit.length} audit`
     });
   }
 

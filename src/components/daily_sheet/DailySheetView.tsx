@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Party, ReceiptVoucher, Invoice, LedgerEntry, UserRole } from '../../types';
-import { formatPKR, generateLedgerWhatsAppUrl } from '../../utils/calculations';
+import { formatPKR, generateLedgerWhatsAppUrl, isVoidReversalRow } from '../../utils/calculations';
 import { useBusiness } from '../../context/BusinessContext';
 import { 
   FileSpreadsheet, 
@@ -60,9 +60,10 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
     return map;
   }, [parties]);
 
-  // Real ledger totals for one party — never a fabricated offset.
+  // Real ledger totals for one party — never a fabricated offset. Void
+  // originals and their reversal rows are both excluded (pair nets zero).
   const ledgerTotalsFor = (partyId: string) => {
-    const entries = ledgerEntries.filter((e) => e.partyId === partyId && !e.isVoid);
+    const entries = ledgerEntries.filter((e) => e.partyId === partyId && !e.isVoid && !isVoidReversalRow(e));
     return {
       totalDebit: entries.reduce((s, e) => s + (e.debit || 0), 0),
       totalCredit: entries.reduce((s, e) => s + (e.credit || 0), 0),

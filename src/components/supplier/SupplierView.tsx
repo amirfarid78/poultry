@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Party, Purchase, LedgerEntry, UserRole } from '../../types';
-import { formatPKR } from '../../utils/calculations';
+import { formatPKR, isVoidReversalRow } from '../../utils/calculations';
 import { nextDocNumber } from '../../utils/docNumbers';
 import { PartyModal } from '../common/PartyModal';
 import { LedgerFilterBar } from '../ledger/LedgerFilterBar';
@@ -310,11 +310,11 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                 </tr>
               ) : (
                 supplierEntries.map((e) => (
-                  <tr key={e.id} className={`hover:bg-slate-50 ${e.isVoid ? 'opacity-60' : ''}`}>
+                  <tr key={e.id} className={`hover:bg-slate-50 ${e.isVoid || isVoidReversalRow(e) ? 'opacity-60' : ''}`}>
                     <td className="p-3 font-mono">{e.entryDate}</td>
                     <td className="p-3 font-medium">
                       {isUrdu ? e.detailUrdu : e.detail}
-                      {e.isVoid && (
+                      {(e.isVoid || isVoidReversalRow(e)) && (
                         <span className="ml-1 text-[9px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">
                           {isUrdu ? 'وائڈ' : 'VOID'}
                         </span>
@@ -335,7 +335,7 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                     </td>
                     {showActions && (
                       <td className="p-3 text-center no-print">
-                        {!e.isVoid && (
+                        {!e.isVoid && !isVoidReversalRow(e) && (
                           <span className="inline-flex items-center gap-1">
                             {canEditLedger && onEditLedgerEntry && (
                               <button

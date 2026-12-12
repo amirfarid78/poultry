@@ -86,12 +86,12 @@ export interface LedgerEntry {
   debit: number; // Naam (Customer owes us)
   credit: number; // Jama (Customer paid us)
   runningBalance: number;
-  refType: 'invoice' | 'invoice_payment' | 'invoice_charge' | 'invoice_discount' | 'receipt' | 'purchase' | 'adjustment' | 'opening' | 'journal';
+  refType: 'invoice' | 'invoice_payment' | 'invoice_charge' | 'invoice_discount' | 'receipt' | 'supplier_payment' | 'purchase' | 'adjustment' | 'opening' | 'journal';
   refId?: string;
   mandiRate?: number; // Mandi Rate per 40kg (منڈی ریٹ)
   rate?: number; // Quoted sale rate or purchase rate per 40kg
   weightKg?: number; // Net weight in kg
-  isVoid?: boolean; // True once voided (reversal rows carry the correction)
+  isVoid?: boolean; // True once voided — original AND its reversal row (pair nets zero, both hidden from khata)
   createdAt: string;
 }
 

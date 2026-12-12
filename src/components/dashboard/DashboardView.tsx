@@ -13,7 +13,7 @@ import {
   LedgerEntry,
   Purchase
 } from '../../types';
-import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, todayPKT, type ShortageDisposition } from '../../utils/calculations';
+import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, todayPKT, isVoidReversalRow, type ShortageDisposition } from '../../utils/calculations';
 import { downloadFile } from '../../utils/exportImport';
 import { useBusiness } from '../../context/BusinessContext';
 import { 
@@ -281,9 +281,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .filter((c) => c.currentBalance > 0)
     .slice(0, 5);
 
-  // Real ledger totals for one party — never a fabricated offset.
+  // Real ledger totals for one party — never a fabricated offset. Void
+  // originals and their reversal rows are both excluded (pair nets zero).
   const ledgerTotalsFor = (partyId: string) => {
-    const entries = ledgerEntries.filter((e) => e.partyId === partyId && !e.isVoid);
+    const entries = ledgerEntries.filter((e) => e.partyId === partyId && !e.isVoid && !isVoidReversalRow(e));
     return {
       totalDebit: entries.reduce((s, e) => s + (e.debit || 0), 0),
       totalCredit: entries.reduce((s, e) => s + (e.credit || 0), 0),

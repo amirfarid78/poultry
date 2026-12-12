@@ -34,10 +34,22 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const [collectedBy, setCollectedBy] = useState<string>('');
   const [notes, setNotes] = useState<string>('نقد وصولی برائے کھاتہ');
 
-  // Re-apply the preselected party every time the modal opens (or the
-  // preselection changes) — the initial useState only ran on first mount.
+  // Reset the WHOLE form every time the modal opens. The modal stays
+  // mounted between uses, so without this the previous customer's amount
+  // stayed pre-filled for the next party — one stray tap on Save created
+  // a duplicate receipt for the wrong party (client-reported 12 Dec 2026:
+  // Zaheer's amount carried into the next receipt, then deleting the
+  // duplicate left a VOID line in the khata).
   useEffect(() => {
-    if (isOpen && preselectedPartyId) setPartyId(preselectedPartyId);
+    if (!isOpen) return;
+    if (preselectedPartyId) setPartyId(preselectedPartyId);
+    setReceiptDate(todayPKT());
+    setAmount(0);
+    setPaymentMode('cash');
+    setBankName('');
+    setRefNo('');
+    setCollectedBy('');
+    setNotes('نقد وصولی برائے کھاتہ');
   }, [isOpen, preselectedPartyId]);
 
   if (!isOpen) return null;

@@ -131,6 +131,27 @@ export interface AgingEntry {
   debit: number;
   credit: number;
   isVoid?: boolean;
+  detail?: string;
+  detailUrdu?: string;
+}
+
+/**
+ * True for a VOID-reversal ledger row — the correcting row posted when an
+ * invoice/receipt/purchase is deleted. The original row is marked void
+ * (hidden) and the reversal carries the opposite amount; counting BOTH
+ * the skip of the original AND the reversal double-counts the correction,
+ * so khata display, totals, aging and the running-balance chain must all
+ * exclude reversal rows exactly like void rows. A deleted mistake entry
+ * then vanishes from the khata instead of looking like a refund
+ * ("وائڈ واپسی"). Rows stay in the DB for audit (voids filter shows them).
+ * New reversal rows are also posted with isVoid=true; the detail-prefix
+ * check covers rows already in the database.
+ */
+export function isVoidReversalRow(e: { detail?: string; detailUrdu?: string }): boolean {
+  return (
+    (e.detail || '').startsWith('VOID reversal') ||
+    (e.detailUrdu || '').startsWith('وائڈ واپسی')
+  );
 }
 
 export interface AgingBuckets {
@@ -159,7 +180,7 @@ export function computeAgingBuckets(
   const todayMs = parseISODate(today);
   const lots: { dateMs: number; amount: number }[] = [];
   for (const e of entries) {
-    if (e.isVoid) continue;
+    if (e.isVoid || isVoidReversalRow(e)) continue;
     const debit = e.debit || 0;
     if (debit > 0) {
       const dateMs = parseISODate(e.entryDate);
@@ -170,7 +191,7 @@ export function computeAgingBuckets(
 
   // Credits consume the oldest lots first (FIFO), in chronological order.
   const credits = entries
-    .filter((e) => !e.isVoid && (e.credit || 0) > 0)
+    .filter((e) => !e.isVoid && !isVoidReversalRow(e) && (e.credit || 0) > 0)
     .map((e) => ({ dateMs: parseISODate(e.entryDate), amount: e.credit || 0 }))
     .filter((c) => !Number.isNaN(c.dateMs))
     .sort((a, b) => a.dateMs - b.dateMs);

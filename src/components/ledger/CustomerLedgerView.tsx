@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Party, LedgerEntry, Invoice, UserRole } from '../../types';
-import { formatPKR, generateLedgerWhatsAppUrl } from '../../utils/calculations';
+import { formatPKR, generateLedgerWhatsAppUrl, isVoidReversalRow } from '../../utils/calculations';
 import { downloadFile } from '../../utils/exportImport';
 import { generateLedgerPDF, brandingFromSettings, loadLogoDataUrl } from '../../utils/pdfGenerator';
 import { useBusiness } from '../../context/BusinessContext';
@@ -35,13 +35,15 @@ type AgingBuckets = { current: number; days8to15: number; days16to30: number; da
 const todayPKT = (): string =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
-// FIFO aging: walk the party's non-void entries chronologically; each debit
-// opens a lot, each credit consumes the oldest lots first. Remaining open
-// lots are bucketed by age from entryDate vs today (0-7, 8-15, 16-30, 30+).
+// FIFO aging: walk the party's non-void entries chronologically (void
+// originals and their reversal rows both excluded — the pair nets to
+// zero); each debit opens a lot, each credit consumes the oldest lots
+// first. Remaining open lots are bucketed by age from entryDate vs today
+// (0-7, 8-15, 16-30, 30+).
 function computeAgingBuckets(entries: LedgerEntry[], today: string): AgingBuckets {
   const lots: { date: string; amount: number }[] = [];
   const sorted = [...entries]
-    .filter((e) => !e.isVoid)
+    .filter((e) => !e.isVoid && !isVoidReversalRow(e))
     .sort((a, b) => a.entryDate.localeCompare(b.entryDate) || a.createdAt.localeCompare(b.createdAt));
   for (const e of sorted) {
     if ((e.debit || 0) > 0) lots.push({ date: e.entryDate, amount: e.debit });
@@ -138,7 +140,8 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
     entry.mandiRate ?? (entry.refId ? invoiceMandiRate.get(entry.refId) : undefined);
 
   // Deep filter: void visibility, entry-type group, date range, search —
-  // voided rows are hidden by default (their reversals carry the correction).
+  // voided originals and their reversal rows are both hidden by default
+  // (deleted mistake vanishes; audit via the voids filter).
   const filteredEntries = filterLedgerEntries(ledgerEntries, selectedCustomerId, filter);
   const startDate = filter.startDate || '…';
   const endDate = filter.endDate || new Date().toISOString().split('T')[0];
@@ -522,7 +525,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
                       </td>
                       {canEditLedger && onEditLedgerEntry && (
                         <td className="p-2 text-center no-print">
-                          {!entry.isVoid && (
+                          {!entry.isVoid && !isVoidReversalRow(entry) && (
                             <button
                               type="button"
                               onClick={() => setEditingEntry(entry)}
@@ -605,7 +608,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
                       <span className={e.runningBalance < 0 ? 'text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded' : 'text-slate-900'}>
                         {formatPKR(e.runningBalance, true, language)}
                       </span>
-                      {e.isVoid && (
+                      {(e.isVoid || isVoidReversalRow(e)) && (
                         <span className="ml-1 text-[9px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">
                           {isUrdu ? 'وائڈ' : 'VOID'}
                         </span>
@@ -613,7 +616,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
                     </td>
                     {canEditLedger && onEditLedgerEntry && (
                       <td className="p-3 text-center no-print">
-                        {!e.isVoid && (
+                        {!e.isVoid && !isVoidReversalRow(e) && (
                           <button
                             type="button"
                             onClick={() => setEditingEntry(e)}

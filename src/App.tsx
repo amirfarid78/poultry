@@ -23,7 +23,7 @@ import {
   ExpenseCategory,
   PaymentMode,
 } from './types';
-import { todayPKT, formatPKR } from './utils/calculations';
+import { todayPKT, formatPKR, isVoidReversalRow } from './utils/calculations';
 
 // Layout & View Components
 import { Navbar } from './components/layout/Navbar';
@@ -662,14 +662,16 @@ function AppShell() {
 
   // ---- Invoice state helpers (pure) ---------------------------------------
   // recomputePartyChain: rebuild a party's running balances in chronological
-  // order, skipping voided rows (their reversal rows carry the correction).
-  // Mirrors the server edit_ledger_entry() recompute.
+  // order, skipping voided rows AND their reversal rows (the pair nets to
+  // zero; counting the reversal while skipping the original double-counts
+  // the correction and the chain drifts from the party balance by the
+  // voided amount). Mirrors the server edit_ledger_entry() recompute.
   const recomputePartyChain = (
     entries: LedgerEntry[],
     partyId: string
   ): { entries: LedgerEntry[]; finalBalance: number } => {
     const ordered = entries
-      .filter((e) => e.partyId === partyId && !e.isVoid)
+      .filter((e) => e.partyId === partyId && !e.isVoid && !isVoidReversalRow(e))
       .sort(
         (a, b) =>
           a.entryDate.localeCompare(b.entryDate) ||
@@ -853,8 +855,10 @@ function AppShell() {
 
     // Reverse EVERY posted (non-void) ledger row of this invoice, newest
     // first — sale, charge, discount and payment rows alike — mirroring the server
-    // void_invoice(). The originals are marked void; the reversal rows
-    // carry the correction so the audit trail stays intact.
+    // void_invoice(). The originals are marked void and the reversal rows
+    // are marked void too: the pair nets to zero and neither shows in the
+    // khata (a deleted mistake must not look like a refund). Both stay in
+    // the data for audit under the voids filter.
     const posted = prev.ledgerEntries
       .filter((e) => e.refId === invoice.id && !e.isVoid)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
@@ -875,6 +879,7 @@ function AppShell() {
         runningBalance: bal,
         refType: row.refType,
         refId: invoice.id,
+        isVoid: true,
         createdAt: now,
       };
     });
@@ -960,6 +965,7 @@ function AppShell() {
         runningBalance: bal,
         refType: row.refType,
         refId: purchase.id,
+        isVoid: true,
         createdAt: now,
       };
     });
@@ -1208,6 +1214,10 @@ function AppShell() {
         runningBalance: newBal,
         refType: 'receipt',
         refId: receipt.id,
+        // Marked void like the original row: the pair nets to zero and
+        // neither shows in the khata (deleted mistake ≠ refund). Audit
+        // trail remains under the voids filter.
+        isVoid: true,
         createdAt: now,
       };
 
@@ -1233,7 +1243,19 @@ function AppShell() {
         receipts: prev.receipts.map((r) =>
           r.id === receipt.id ? { ...r, isVoid: true, voidReason } : r
         ),
-        ledgerEntries: [...prev.ledgerEntries, reversal],
+        // Mirror void_receipt(): the original receipt ledger row is marked
+        // void too, so the khata drops it immediately instead of waiting
+        // for the server round-trip.
+        ledgerEntries: [
+          ...prev.ledgerEntries.map((e) =>
+            e.refId === receipt.id &&
+            (e.refType === 'receipt' || e.refType === 'supplier_payment') &&
+            !e.isVoid
+              ? { ...e, isVoid: true }
+              : e
+          ),
+          reversal,
+        ],
         dayClosing: updatedDayClosing,
         accounts,
       };

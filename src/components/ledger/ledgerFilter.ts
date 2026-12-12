@@ -1,5 +1,5 @@
 import { LedgerEntry } from '../../types';
-import { todayPKT } from '../../utils/calculations';
+import { todayPKT, isVoidReversalRow } from '../../utils/calculations';
 
 export type LedgerTypeFilter =
   | 'all'
@@ -70,7 +70,7 @@ export function presetRange(preset: LedgerDatePreset): { startDate: string; endD
 const TYPE_MATCH: Record<Exclude<LedgerTypeFilter, 'all' | 'voids'>, LedgerEntry['refType'][]> = {
   sales: ['invoice'],
   charges: ['invoice_charge'],
-  payments: ['invoice_payment', 'receipt'],
+  payments: ['invoice_payment', 'receipt', 'supplier_payment'],
   purchases: ['purchase'],
   opening: ['opening'],
   adjustments: ['adjustment', 'journal'],
@@ -86,9 +86,14 @@ export function filterLedgerEntries(
   return entries
     .filter((e) => e.partyId === partyId)
     .filter((e) => {
-      if (e.isVoid && f.typeFilter !== 'voids' && !f.showVoided) return false;
+      // Voided originals AND their reversal rows are both hidden by
+      // default: a deleted mistake entry vanishes from the khata instead
+      // of showing a "VOID reversal / وائڈ واپسی" line that looks like a
+      // refund. The voids filter (audit) shows both halves.
+      const isVoidRow = e.isVoid || isVoidReversalRow(e);
+      if (isVoidRow && f.typeFilter !== 'voids' && !f.showVoided) return false;
       if (f.typeFilter === 'voids') {
-        if (!e.isVoid) return false;
+        if (!isVoidRow) return false;
       } else if (f.typeFilter !== 'all') {
         if (!TYPE_MATCH[f.typeFilter].includes(e.refType)) return false;
       }
