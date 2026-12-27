@@ -374,7 +374,19 @@ export function generateLedgerWhatsAppUrl(data: {
   return `https://wa.me/${normPhone}?text=${encodeURIComponent(message)}`;
 }
 
-import type { Invoice, Purchase, ReceiptVoucher } from '../types';
+import type { Invoice, PaymentMode, Purchase, ReceiptVoucher } from '../types';
+
+/** Cash/bank/wallet COA account for a payment mode ('adjustment' moves no
+ *  cash). Single source of truth: App.tsx account effects and the Reports
+ *  cash/bank book both derive from this map, so they can never disagree. */
+export const CASH_ACCOUNT_FOR_MODE: Record<PaymentMode, string | null> = {
+  cash: '1010',
+  bank_transfer: '1020',
+  cheque: '1020',
+  jazzcash: '1030',
+  easypaisa: '1040',
+  adjustment: null,
+};
 
 export interface TodayKpis {
   todaySalesAmount: number;
@@ -780,4 +792,137 @@ export function getPurchaseSalePeriodRange(
     return from <= to ? { startDate: from, endDate: to } : { startDate: to, endDate: from };
   }
   return { startDate: todayStr, endDate: todayStr };
+}
+
+/**
+ * Dashboard "پیسے کا چکر" (Paisa Circle) — the client's own question
+ * (27 Dec 2026): cash in pocket (his example: Rs 5 lakh), money gone to
+ * the shopkeepers (receivables / udhaar), money owed to the mandi
+ * people (payables) — "total paisa circle mein kitna chal raha hai?"
+ * A LIVE position (no period): where every rupee of the business is
+ * sitting right now, and what is owed out of it.
+ *
+ *   کل پیسا جو چکر میں ہے =
+ *     نقد کیش (COA 1010)
+ *   + بینک + والٹ (COA 1020 + 1030 JazzCash + 1040 Easypaisa)
+ *   + دکانداروں کے پاس ادھار (Σ positive customer balances)
+ *   + منڈی والوں کو پیشگی (Σ |negative supplier balances|)
+ *   + اسٹاک کی مالیت (BR-LIVE kg × cost rate)
+ *   − منڈی والوں کو دینا ہے (Σ positive supplier balances)
+ *   − گاہکوں کی پیشگی (Σ |negative customer balances|)
+ *
+ * Derivations deliberately match the existing dashboard KPIs so the
+ * section never disagrees with them: cash/bank/wallets are the same
+ * account codes as the liquidity KPI (1010 / 1020 / 1030+1040 — NOT the
+ * Balance Sheet's wider 112x bank set), receivables/advances are the
+ * same positive/negative customer-balance split as the udhaar KPI, and
+ * customerCount is all customers, exactly like that KPI's shop count.
+ * Cash and bank keep their sign: a negative bank balance (live case:
+ * cash Rs 1,155,942, bank Rs −594,900, liquidity Rs 561,042) is shown
+ * honestly as a negative line, never clamped to zero or hidden.
+ *
+ * Stock value follows AccountingView's Balance Sheet derivation:
+ * BR-LIVE kg × computeFifoProfit closingStock.avgCostPerKg, falling
+ * back to the latest purchase rate / 40 when no closing cost exists,
+ * and 0 (with rate 0) when no purchase rate is on record at all — a
+ * rate is never invented. The UI labels it "سافٹ ویئر ریکارڈ کے مطابق"
+ * because of the known ~1,005 kg opening-stock gap. (One tightening
+ * vs AccountingView's fallback: voided purchases are skipped when
+ * picking the latest rate.)
+ *
+ * Every component is rounded to the rupee and the total is the exact
+ * sum of the rounded components, so the displayed breakdown always
+ * adds up to the displayed total.
+ */
+export interface PaisaCircleInput {
+  accounts: readonly { code: string; balance: number }[];
+  parties: readonly { partyType: string; currentBalance: number }[];
+  inventory: readonly { code: string; currentWeightKg: number }[];
+  /** computeFifoProfit(...).closingStock.avgCostPerKg (0/omitted = none). */
+  closingAvgCostPerKg?: number;
+  /** For the stock-rate fallback when closingAvgCostPerKg is 0. */
+  purchases?: readonly {
+    purchaseDate: string;
+    ratePer40kg: number;
+    isVoid?: boolean;
+  }[];
+}
+
+export interface PaisaCircle {
+  cashInHand: number; // COA 1010, signed
+  bankBalance: number; // COA 1020, signed
+  walletsBalance: number; // COA 1030 + 1040, signed
+  bankAndWallets: number; // bankBalance + walletsBalance, signed
+  receivables: number; // Σ positive customer balances (≥ 0)
+  customerAdvances: number; // Σ |negative customer balances| (≥ 0)
+  supplierPayables: number; // Σ positive supplier balances (≥ 0)
+  supplierAdvances: number; // Σ |negative supplier balances| (≥ 0)
+  stockKg: number; // BR-LIVE currentWeightKg (signed, as recorded)
+  stockRatePerKg: number; // cost rate used (0 = no rate on record)
+  stockValue: number; // round(stockKg × stockRatePerKg), signed
+  customerCount: number; // all customers — same as the udhaar KPI count
+  receivableShopCount: number; // customers with balance > 0
+  supplierCount: number; // all suppliers
+  payableSupplierCount: number; // suppliers with balance > 0
+  total: number; // کل پیسا جو چکر میں ہے (signed)
+}
+
+export function computePaisaCircle(input: PaisaCircleInput): PaisaCircle {
+  const balanceOf = (code: string) =>
+    Math.round(input.accounts.find((a) => a.code === code)?.balance ?? 0);
+  const cashInHand = balanceOf('1010');
+  const bankBalance = balanceOf('1020');
+  const walletsBalance = balanceOf('1030') + balanceOf('1040');
+  const bankAndWallets = bankBalance + walletsBalance;
+
+  const customers = input.parties.filter((p) => p.partyType === 'customer');
+  const suppliers = input.parties.filter((p) => p.partyType === 'supplier');
+  const positiveSum = (list: typeof customers) =>
+    Math.round(list.reduce((s, p) => s + Math.max(0, p.currentBalance || 0), 0));
+  const negativeSum = (list: typeof customers) =>
+    Math.round(list.reduce((s, p) => s + Math.abs(Math.min(0, p.currentBalance || 0)), 0));
+  const receivables = positiveSum(customers);
+  const customerAdvances = negativeSum(customers);
+  const supplierPayables = positiveSum(suppliers);
+  const supplierAdvances = negativeSum(suppliers);
+
+  const stockKg = input.inventory.find((i) => i.code === 'BR-LIVE')?.currentWeightKg ?? 0;
+  const stockRatePerKg =
+    input.closingAvgCostPerKg && input.closingAvgCostPerKg > 0
+      ? input.closingAvgCostPerKg
+      : (() => {
+          const latest = [...(input.purchases ?? [])]
+            .filter((p) => !p.isVoid && (p.ratePer40kg || 0) > 0)
+            .sort((a, b) => b.purchaseDate.localeCompare(a.purchaseDate))[0];
+          return latest ? latest.ratePer40kg / 40 : 0;
+        })();
+  const stockValue = stockRatePerKg > 0 ? Math.round(stockKg * stockRatePerKg) : 0;
+
+  const total =
+    cashInHand +
+    bankAndWallets +
+    receivables +
+    supplierAdvances +
+    stockValue -
+    supplierPayables -
+    customerAdvances;
+
+  return {
+    cashInHand,
+    bankBalance,
+    walletsBalance,
+    bankAndWallets,
+    receivables,
+    customerAdvances,
+    supplierPayables,
+    supplierAdvances,
+    stockKg,
+    stockRatePerKg,
+    stockValue,
+    customerCount: customers.length,
+    receivableShopCount: customers.filter((c) => (c.currentBalance || 0) > 0).length,
+    supplierCount: suppliers.length,
+    payableSupplierCount: suppliers.filter((s) => (s.currentBalance || 0) > 0).length,
+    total,
+  };
 }

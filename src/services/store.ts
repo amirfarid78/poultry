@@ -14,7 +14,8 @@ import {
   DayClosing, 
   UserRole,
   ExpenseItem,
-  GeneralJournalEntry 
+  GeneralJournalEntry,
+  MandiRate
 } from '../types';
 import { calculateInvoice } from '../utils/calculations';
 
@@ -755,6 +756,9 @@ export interface AppState {
   /** Market date (YYYY-MM-DD) of the mandi rate in todayMandiRate, so the
    *  app can tell a fresh rate from a stale one. Set by fetchAll. */
   mandiRateDate?: string;
+  /** Mandi rate history (latest ~90 rows from mandi_rates) for the Reports
+   *  rate-history tab. Reference data: server wins on reconcile. */
+  mandiRates: MandiRate[];
   parties: Party[];
   invoices: Invoice[];
   receipts: ReceiptVoucher[];
@@ -779,6 +783,7 @@ export function createBlankState(language: 'en' | 'ur' = 'ur'): AppState {
     currentRole: 'owner',
     language,
     todayMandiRate: 0,
+    mandiRates: [],
     parties: [],
     invoices: [],
     receipts: [],
@@ -856,6 +861,7 @@ export function loadSeedState(): AppState {
     currentRole: 'owner',
     language: 'ur',
     todayMandiRate: 12000,
+    mandiRates: [],
     parties: INITIAL_PARTIES,
     invoices: INITIAL_INVOICES,
     receipts: INITIAL_RECEIPTS,
@@ -963,6 +969,8 @@ export function loadSavedState(): AppState {
         currentRole: parsed.currentRole ?? 'owner',
         language: parsed.language ?? 'ur',
         todayMandiRate,
+        mandiRateDate: typeof parsed.mandiRateDate === 'string' ? parsed.mandiRateDate : undefined,
+        mandiRates: Array.isArray(parsed.mandiRates) ? (parsed.mandiRates as MandiRate[]) : [],
         parties,
         invoices,
         receipts,

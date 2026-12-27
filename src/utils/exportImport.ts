@@ -255,6 +255,8 @@ export function validateAndParseImportedState(rawText: string): { success: boole
       currentRole: candidate.currentRole || 'owner',
       language: candidate.language || 'ur',
       todayMandiRate: Number(candidate.todayMandiRate) || 12000,
+      mandiRateDate: typeof candidate.mandiRateDate === 'string' ? candidate.mandiRateDate : undefined,
+      mandiRates: Array.isArray(candidate.mandiRates) ? candidate.mandiRates : [],
       parties: Array.isArray(candidate.parties) ? candidate.parties : [],
       invoices: Array.isArray(candidate.invoices) ? candidate.invoices : [],
       receipts: Array.isArray(candidate.receipts) ? candidate.receipts : [],

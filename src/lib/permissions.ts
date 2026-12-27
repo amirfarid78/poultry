@@ -12,6 +12,7 @@ export type ViewKey =
   | 'fleet'
   | 'inventory'
   | 'accounting'
+  | 'reports'
   | 'hr'
   | 'tests'
   | 'settings';
@@ -40,6 +41,9 @@ export const VIEW_PERMISSIONS: Record<ViewKey, UserRole[]> = {
   fleet: ['owner', 'manager', 'driver'],
   inventory: ['owner', 'manager', 'stock_keeper'],
   accounting: ['owner', 'manager', 'accountant'],
+  // Mirrors dashboard visibility (ALL_ROLES): reports are read-only
+  // derivations of data every role already sees on the dashboard.
+  reports: ALL_ROLES,
   hr: ['owner', 'manager'],
   tests: ['owner'],
   settings: ['owner', 'manager']

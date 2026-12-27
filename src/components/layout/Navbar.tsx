@@ -24,7 +24,8 @@ import {
   Building2,
   Edit3,
   Fuel,
-  FileSpreadsheet
+  FileSpreadsheet,
+  BarChart3
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -80,6 +81,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'fleet', labelEn: 'Fleet & Live Map', labelUr: 'گاڑیاں و لائیو نقشہ', icon: Truck },
     { id: 'inventory', labelEn: 'Farm Stock', labelUr: 'فارم و مرغ اسٹاک', icon: Layers },
     { id: 'accounting', labelEn: 'Roznamcha & Accounts', labelUr: 'روزنامچہ و حسابات', icon: DollarSign },
+    { id: 'reports', labelEn: 'Reports', labelUr: 'رپورٹس', icon: BarChart3 },
     { id: 'hr', labelEn: 'Staff & Payroll', labelUr: 'ملازمین و تنخواہ', icon: Users },
     { id: 'tests', labelEn: 'Acceptance Tests', labelUr: 'فارمولا ٹیسٹ تصدیق', icon: CheckCircle2 },
     { id: 'settings', labelEn: 'Settings', labelUr: 'ترتیبات و بیک اپ', icon: Settings }

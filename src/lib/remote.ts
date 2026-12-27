@@ -304,6 +304,16 @@ export function reconcileState(
     dayClosing: takeRemoteClosing ? remote.dayClosing! : prev.dayClosing,
     todayMandiRate: takeRemoteRate ? remote.todayMandiRate! : prev.todayMandiRate,
     mandiRateDate: takeRemoteRate ? (remoteRateDate ?? localRateDate) : localRateDate,
+    // Mandi history is reference data (no local writes queue against it):
+    // server wins outright. An empty server result keeps the local copy,
+    // mirroring the accounts/inventory guard — PostgREST returns [] (not
+    // an error) when RLS denies every row, and wiping the history on a
+    // permission hiccup would blank the rate-history report.
+    mandiRates:
+      remote.mandiRates !== undefined &&
+      !(remote.mandiRates.length === 0 && (prev.mandiRates?.length ?? 0) > 0)
+        ? remote.mandiRates
+        : prev.mandiRates ?? [],
   };
 
   if (remote.ledgerEntries) {
@@ -387,6 +397,7 @@ export async function snapshotState(state: AppState): Promise<void> {
     employees: state.employees,
     dayClosing: state.dayClosing,
     todayMandiRate: state.todayMandiRate,
+    mandiRates: state.mandiRates ?? [],
   };
   for (const [k, v] of Object.entries(snap)) {
     try {

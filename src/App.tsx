@@ -21,9 +21,9 @@ import {
   GeneralJournalEntry,
   AccountItem,
   ExpenseCategory,
-  PaymentMode,
 } from './types';
-import { todayPKT, formatPKR, isVoidReversalRow } from './utils/calculations';
+import { todayPKT, formatPKR, isVoidReversalRow, CASH_ACCOUNT_FOR_MODE } from './utils/calculations';
+import { journalPartyEffect } from './utils/reports';
 
 // Layout & View Components
 import { Navbar } from './components/layout/Navbar';
@@ -38,6 +38,7 @@ import { OrdersView } from './components/orders/OrdersView';
 import { FleetView } from './components/fleet/FleetView';
 import { InventoryView } from './components/inventory/InventoryView';
 import { AccountingView } from './components/accounting/AccountingView';
+import { ReportsView } from './components/reports/ReportsView';
 import { HRView } from './components/hr/HRView';
 import { TestSuiteView } from './components/testing/TestSuiteView';
 import { SettingsView } from './components/settings/SettingsView';
@@ -78,15 +79,9 @@ import type { EmployeeAdvance } from './lib/db';
 // server chart_of_accounts carries the true balances.
 // ---------------------------------------------------------------------------
 
-/** Cash/bank/wallet account for a payment mode. 'adjustment' moves no cash. */
-const CASH_ACCOUNT_FOR_MODE: Record<PaymentMode, string | null> = {
-  cash: '1010',
-  bank_transfer: '1020',
-  cheque: '1020',
-  jazzcash: '1030',
-  easypaisa: '1040',
-  adjustment: null,
-};
+// CASH_ACCOUNT_FOR_MODE (payment mode -> cash/bank/wallet COA account) is
+// imported from utils/calculations so the Reports cash/bank book derives
+// from exactly the same mapping as this account-effects engine.
 
 /** Expense category -> COA expense account (5040/5050/5060 are in the seeded structure below). */
 const EXPENSE_ACCOUNT: Record<ExpenseCategory, string> = {
@@ -1689,29 +1684,33 @@ function AppShell() {
       if (entry.partyId) {
         const party = prev.parties.find(p => p.id === entry.partyId);
         if (party) {
-          const isCustomerCredit = entry.creditAccountCode === '1050';
-          const isCustomerDebit = entry.debitAccountCode === '1050';
-          const balDelta = isCustomerCredit ? -entry.amount : isCustomerDebit ? entry.amount : 0;
-          const newBal = party.currentBalance + balDelta;
-
-          updatedParties = prev.parties.map(p => p.id === entry.partyId ? { ...p, currentBalance: newBal } : p);
-
-          const journalLedgerEntry: LedgerEntry = {
-            id: `led-jv-${Date.now()}`,
-            partyId: party.id,
-            partyType: party.partyType,
-            entryDate: entry.entryDate,
-            detail: entry.description,
-            detailUrdu: entry.descriptionUrdu,
-            folioNo: entry.entryNumber,
-            debit: isCustomerDebit ? entry.amount : 0,
-            credit: isCustomerCredit ? entry.amount : 0,
-            runningBalance: newBal,
-            refType: 'journal',
-            refId: entry.id,
-            createdAt: new Date().toISOString()
-          };
-          updatedLedger = [...prev.ledgerEntries, journalLedgerEntry];
+          // Phase D: symmetric party leg — customer via 1050 AND supplier
+          // via 2010 (Cr 2010 payable up / Dr 2010 payable down). Before,
+          // only the 1050 leg moved a khata, so a supplier JV changed the
+          // COA but left the supplier balance untouched. A JV whose
+          // party-leg account doesn't match the party type posts no
+          // khata row at all (the old code posted a zero row).
+          const effect = journalPartyEffect(entry, party.partyType);
+          if (effect.applies) {
+            const newBal = party.currentBalance + effect.balanceDelta;
+            updatedParties = prev.parties.map(p => p.id === entry.partyId ? { ...p, currentBalance: newBal } : p);
+            const journalLedgerEntry: LedgerEntry = {
+              id: `led-jv-${Date.now()}`,
+              partyId: party.id,
+              partyType: party.partyType,
+              entryDate: entry.entryDate,
+              detail: entry.description,
+              detailUrdu: entry.descriptionUrdu,
+              folioNo: entry.entryNumber,
+              debit: effect.ledgerDebit,
+              credit: effect.ledgerCredit,
+              runningBalance: newBal,
+              refType: 'journal',
+              refId: entry.id,
+              createdAt: new Date().toISOString()
+            };
+            updatedLedger = [...prev.ledgerEntries, journalLedgerEntry];
+          }
         }
       }
 
@@ -1745,6 +1744,25 @@ function AppShell() {
     // P0-4: the touched account balances now sync too (they were local-only).
     void persist('insert', 'journal_entries', { entry });
     for (const a of touched) void persist('upsert', 'chart_of_accounts', a);
+    // Phase D: persist the party balance the JV moved. It was local-only
+    // before, so a refresh (or another device) silently lost the JV's
+    // khata effect while the COA leg stayed — one source of the 1050/
+    // 2010-vs-khata integrity differences. The khata ROW itself is still
+    // local-only (ledger_entries is trigger-owned; no journal trigger
+    // exists — that needs a migration, flagged, not faked here).
+    if (entry.partyId) {
+      const party = stateRef.current.parties.find((p) => p.id === entry.partyId);
+      if (party) {
+        const effect = journalPartyEffect(entry, party.partyType);
+        if (effect.applies) {
+          const updatedParty: Party = {
+            ...party,
+            currentBalance: party.currentBalance + effect.balanceDelta,
+          };
+          persistIfUuid('update', 'parties', updatedParty);
+        }
+      }
+    }
   };
 
   const handleDeleteGeneralEntry = (entryId: string) => {
@@ -1757,17 +1775,34 @@ function AppShell() {
       { code: target.debitAccountCode, debit: 0, credit: target.amount },
       { code: target.creditAccountCode, debit: target.amount, credit: 0 },
     ]);
+    // Party reversal amount: prefer the actual khata row(s) this JV
+    // posted on this device (their debit−credit is what really moved
+    // the balance — a pre-Phase-D supplier JV posted a zero row and
+    // moved nothing, so reversing the full effect would corrupt the
+    // balance). Only when no local row exists (JV created on another
+    // device) fall back to the symmetric journalPartyEffect.
+    const localJournalRows = stateRef.current.ledgerEntries.filter(
+      (l) => l.refId === entryId && l.refType === 'journal'
+    );
+    const targetParty = target.partyId
+      ? stateRef.current.parties.find((p) => p.id === target.partyId)
+      : undefined;
+    const appliedDelta =
+      localJournalRows.length > 0
+        ? localJournalRows.reduce((s, l) => s + (l.debit || 0) - (l.credit || 0), 0)
+        : targetParty
+          ? journalPartyEffect(target, targetParty.partyType).balanceDelta
+          : 0;
     setAppState((prev) => {
       let parties = prev.parties;
       let ledgerEntries = prev.ledgerEntries;
       if (target.partyId) {
         const party = prev.parties.find((p) => p.id === target.partyId);
         if (party) {
-          const isCustomerCredit = target.creditAccountCode === '1050';
-          const isCustomerDebit = target.debitAccountCode === '1050';
-          const balDelta = isCustomerCredit ? target.amount : isCustomerDebit ? -target.amount : 0;
           parties = prev.parties.map((p) =>
-            p.id === target.partyId ? { ...p, currentBalance: p.currentBalance + balDelta } : p
+            p.id === target.partyId
+              ? { ...p, currentBalance: p.currentBalance - appliedDelta }
+              : p
           );
           ledgerEntries = prev.ledgerEntries.filter((l) => l.refId !== entryId);
         }
@@ -1799,6 +1834,14 @@ function AppShell() {
     // while the delete is still queued (see pendingByTable in remote.ts).
     if (isUuid(entryId)) void persist('delete', 'journal_entries', { id: entryId, partyId: target.partyId });
     for (const a of touched) void persist('upsert', 'chart_of_accounts', a);
+    // Persist the reversed party balance too (mirror of add — see there).
+    if (targetParty && appliedDelta !== 0) {
+      const updatedParty: Party = {
+        ...targetParty,
+        currentBalance: targetParty.currentBalance - appliedDelta,
+      };
+      persistIfUuid('update', 'parties', updatedParty);
+    }
   };
 
   // P1-8: mortality posts a journal entry — Dr 5040 Mortality & Weight Loss
@@ -2299,6 +2342,24 @@ function AppShell() {
             onUpdateAccounts={handleUpdateAccounts}
             inventory={appState.inventory}
             employees={appState.employees}
+          />
+        )}
+
+        {activeTab === 'reports' && (
+          <ReportsView
+            parties={appState.parties}
+            invoices={appState.invoices}
+            receipts={appState.receipts}
+            ledgerEntries={appState.ledgerEntries}
+            purchases={appState.purchases}
+            expenses={appState.expenses}
+            generalEntries={appState.generalEntries}
+            vehicles={appState.vehicles}
+            inventory={appState.inventory}
+            accounts={appState.accounts}
+            mandiRates={appState.mandiRates ?? []}
+            language={appState.language}
+            onNavigateTab={goToTab}
           />
         )}
 

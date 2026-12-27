@@ -13,7 +13,7 @@ import {
   LedgerEntry,
   Purchase
 } from '../../types';
-import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, todayPKT, isVoidReversalRow, type ShortageDisposition } from '../../utils/calculations';
+import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, computePurchaseSaleSummary, computePaisaCircle, getPurchaseSalePeriodRange, todayPKT, isVoidReversalRow, type ShortageDisposition } from '../../utils/calculations';
 import { downloadFile } from '../../utils/exportImport';
 import { useBusiness } from '../../context/BusinessContext';
 import { 
@@ -53,7 +53,10 @@ import {
   Lock, 
   PlusCircle, 
   ShoppingBag,
-  ExternalLink
+  ExternalLink,
+  RefreshCw,
+  Banknote,
+  Landmark
 } from 'lucide-react';
 
 interface DashboardViewProps {
@@ -166,6 +169,103 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Rs 17,126 on 29 Nov — against today's mandi, showing +726 instead
   // of the true +125.)
   const mandiMarginSpread = todayAvgSaleRate - todayMandiRate;
+
+  // --- Paisa Circle (پیسے کا چکر, client's ask 27 Dec 2026) ---
+  // Live position, no period: cash in pocket + bank/wallets +
+  // shopkeepers' udhaar + supplier advances + stock value, minus what
+  // is owed to the mandi and customer advances. Derivations match the
+  // KPI cards above (same COA codes, same udhaar split/count) so the
+  // section never disagrees with them; a negative bank stays negative.
+  const paisaCircle = computePaisaCircle({
+    accounts,
+    parties,
+    inventory,
+    closingAvgCostPerKg: fifoProfit.closingStock.avgCostPerKg,
+    // Stock-rate fallback only; computePaisaCircle skips void purchases.
+    purchases,
+  });
+  const pcStockRateLabel = paisaCircle.stockRatePerKg > 0
+    ? `Rs ${paisaCircle.stockRatePerKg.toLocaleString(undefined, { maximumFractionDigits: 2 })}/kg`
+    : (isUrdu ? 'خریداری ریٹ ریکارڈ میں نہیں' : 'no purchase rate on record');
+  // Formula lines in display order; `amount` is the SIGNED contribution
+  // to the total, so a negative bank renders as a minus line honestly.
+  const paisaLines: {
+    key: string;
+    label: string;
+    sub: string;
+    amount: number;
+    tab: string;
+    Icon: typeof Wallet;
+  }[] = [
+    {
+      key: 'cash',
+      label: isUrdu ? 'نقد کیش (جیب / گلہ)' : 'Cash in hand (pocket / galla)',
+      sub: isUrdu ? 'گلہ اکاؤنٹ 1010' : 'Cash account 1010',
+      amount: paisaCircle.cashInHand,
+      tab: 'accounting',
+      Icon: Banknote,
+    },
+    {
+      key: 'bank',
+      label: isUrdu ? 'بینک + والٹ' : 'Bank + wallets',
+      sub: isUrdu
+        ? `بینک: Rs ${paisaCircle.bankBalance.toLocaleString()} · والٹ (JazzCash/Easypaisa): Rs ${paisaCircle.walletsBalance.toLocaleString()}`
+        : `Bank: Rs ${paisaCircle.bankBalance.toLocaleString()} · Wallets (JazzCash/Easypaisa): Rs ${paisaCircle.walletsBalance.toLocaleString()}`,
+      amount: paisaCircle.bankAndWallets,
+      tab: 'accounting',
+      Icon: Landmark,
+    },
+    {
+      key: 'receivables',
+      label: isUrdu ? 'دکانداروں کے پاس ادھار' : 'Udhaar with shopkeepers (receivables)',
+      sub: isUrdu
+        ? `${paisaCircle.customerCount} دکانیں${paisaCircle.receivableShopCount !== paisaCircle.customerCount ? ` (ان میں سے ${paisaCircle.receivableShopCount} پر ادھار)` : ''}`
+        : `${paisaCircle.customerCount} shops${paisaCircle.receivableShopCount !== paisaCircle.customerCount ? ` (${paisaCircle.receivableShopCount} with udhaar)` : ''}`,
+      amount: paisaCircle.receivables,
+      tab: 'customer_ledger',
+      Icon: Users,
+    },
+    ...(paisaCircle.supplierAdvances > 0
+      ? [{
+          key: 'supplierAdvances',
+          label: isUrdu ? 'منڈی والوں کو پیشگی' : 'Advance paid to mandi (supplier advances)',
+          sub: isUrdu ? 'یہ رقم منڈی والوں کے پاس ہماری جمع ہے' : 'Our money sitting with the suppliers',
+          amount: paisaCircle.supplierAdvances,
+          tab: 'supplier',
+          Icon: Truck,
+        }]
+      : []),
+    {
+      key: 'stock',
+      label: isUrdu ? 'اسٹاک کی مالیت' : 'Stock value',
+      sub: isUrdu
+        ? `${paisaCircle.stockKg.toLocaleString()} کلو × ${pcStockRateLabel} · سافٹ ویئر ریکارڈ کے مطابق`
+        : `${paisaCircle.stockKg.toLocaleString()} kg × ${pcStockRateLabel} · as per software record`,
+      amount: paisaCircle.stockValue,
+      tab: 'inventory',
+      Icon: Layers,
+    },
+    {
+      key: 'payables',
+      label: isUrdu ? 'منڈی والوں کو دینا ہے' : 'Owed to mandi (supplier payables)',
+      sub: isUrdu
+        ? `${paisaCircle.supplierCount} منڈی والے${paisaCircle.payableSupplierCount !== paisaCircle.supplierCount ? ` (ان میں سے ${paisaCircle.payableSupplierCount} کو دینا ہے)` : ''}`
+        : `${paisaCircle.supplierCount} suppliers${paisaCircle.payableSupplierCount !== paisaCircle.supplierCount ? ` (${paisaCircle.payableSupplierCount} to be paid)` : ''}`,
+      amount: -paisaCircle.supplierPayables,
+      tab: 'supplier',
+      Icon: Truck,
+    },
+    ...(paisaCircle.customerAdvances > 0
+      ? [{
+          key: 'customerAdvances',
+          label: isUrdu ? 'گاہکوں کی پیشگی' : 'Customer advances (owed back to shops)',
+          sub: isUrdu ? 'یہ رقم گاہکوں کی ہمارے پاس جمع ہے' : 'Shops\u2019 money held with us',
+          amount: -paisaCircle.customerAdvances,
+          tab: 'customer_ledger',
+          Icon: CheckCircle2,
+        }]
+      : []),
+  ];
 
   // --- Purchase-Sale-Profit card (client's design, 9 Dec 2026) ---
   // Period selector: today / last 7 days / this month / custom range.
@@ -583,6 +683,89 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {isUrdu ? 'اسٹاک چیک' : 'Details'}
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* PAISA CIRCLE (پیسے کا چکر) — client's ask (27 Dec 2026): cash in
+          pocket + bank/wallets + shopkeepers' udhaar + supplier
+          advances + stock value, minus mandi payables and customer
+          advances = کل پیسا جو چکر میں ہے. Live position, no period
+          selector. Every line is tappable to its detail view. */}
+      <div className="bg-white rounded-2xl border border-emerald-200 shadow-sm overflow-hidden">
+        <div className="bg-emerald-700 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-white">
+            <div className="p-1.5 bg-white/15 rounded-lg">
+              <RefreshCw className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-black leading-tight">
+                {isUrdu ? 'پیسے کا چکر' : 'Paisa Circle (Money in Circulation)'}
+              </h3>
+              <p className="text-[11px] text-emerald-100 leading-tight">
+                {isUrdu ? 'کل سرمایہ جو چکر میں ہے' : 'Total capital circulating in the business'}
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] font-bold bg-white/15 text-white px-2.5 py-1 rounded-full">
+            {isUrdu ? 'اس وقت کی پوزیشن' : 'Live position'}
+          </span>
+        </div>
+
+        <div className="p-4 sm:p-5 space-y-4">
+          <div className="rounded-2xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
+            {paisaLines.map((line) => (
+              <button
+                key={line.key}
+                type="button"
+                onClick={() => onNavigateTab(line.tab)}
+                className="w-full flex items-center gap-3 px-4 py-3 text-start hover:bg-emerald-50 transition"
+              >
+                <span
+                  className={`shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-sm font-black ${
+                    line.amount < 0
+                      ? 'bg-rose-100 text-rose-700'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  {line.amount < 0 ? '−' : '+'}
+                </span>
+                <line.Icon className="w-4 h-4 shrink-0 text-slate-400" />
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-bold text-slate-800">{line.label}</span>
+                  <span className="block text-[11px] text-slate-500">{line.sub}</span>
+                </span>
+                <span
+                  className={`font-mono font-black text-sm sm:text-base whitespace-nowrap ${
+                    line.amount < 0 ? 'text-rose-700' : 'text-slate-900'
+                  }`}
+                >
+                  {line.amount < 0 ? '−' : '+'} Rs {Math.abs(line.amount).toLocaleString()}
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              </button>
+            ))}
+          </div>
+
+          {/* Total */}
+          <div
+            className={`rounded-2xl px-4 sm:px-5 py-4 flex flex-wrap items-center justify-between gap-2 text-white shadow ${
+              paisaCircle.total < 0 ? 'bg-rose-700' : 'bg-emerald-700'
+            }`}
+          >
+            <span className="text-base sm:text-lg font-black flex items-center gap-2">
+              <Wallet className="w-5 h-5" />
+              {isUrdu ? 'کل پیسا جو چکر میں ہے' : 'Total money in circulation'}
+            </span>
+            <span className="font-mono font-black text-2xl sm:text-3xl">
+              {paisaCircle.total < 0 ? '−' : ''}Rs {Math.abs(paisaCircle.total).toLocaleString()}
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-600 leading-relaxed">
+            {isUrdu
+              ? 'یہ وہ کل رقم ہے جو اس وقت کاروبار کے چکر میں ہے — جیب، بینک، دکانداروں کے پاس اور اسٹاک میں، منڈی کو دینے والی رقم نکال کر۔'
+              : 'This is the total money in the business right now — in pocket, bank, with the shopkeepers and in stock, after taking out what is owed to the mandi.'}
+          </p>
         </div>
       </div>
 

@@ -37,6 +37,7 @@ import type {
   UserRole,
   UserInvite,
   StaffProfile,
+  MandiRate,
 } from '../types';
 import { resolveLogoUrl } from '../types';
 import type { AppState } from '../services/store';
@@ -91,16 +92,9 @@ const uuidOrNull = (v: unknown): string | null | undefined =>
 // App-only auxiliary types (no 1:1 row in src/types/index.ts)
 // ---------------------------------------------------------------------------
 
-export interface MandiRate {
-  id: string;
-  marketDate: string; // YYYY-MM-DD
-  city: string;
-  broilerRatePer40kg: number;
-  layerRatePer40kg?: number;
-  desiRatePer40kg?: number;
-  notes?: string;
-  createdAt: string;
-}
+// MandiRate lives in src/types (AppState holds the history); re-exported
+// here so existing `from '../lib/db'` type imports keep working.
+export type { MandiRate };
 
 export type MandiRateInput = Omit<MandiRate, 'id' | 'createdAt'> & {
   id?: string;
@@ -455,16 +449,34 @@ function mapJournal(r: Row): GeneralJournalEntry {
   const lines: Row[] = Array.isArray(r.lines) ? r.lines : [];
   const debitLine = lines.find((l) => num(l.debit) > 0) ?? {};
   const creditLine = lines.find((l) => num(l.credit) > 0) ?? {};
+  // Phase D field-loss audit: journal_entries has NO description_urdu /
+  // ref_no / party_name columns (initial schema: voucher_number,
+  // entry_date, description, ref_type, ref_id, created_by UUID) and
+  // rowJournalEntry never wrote them, so those three cannot be
+  // recovered from the server without a migration (flagged, not faked).
+  // What CAN be fixed client-side:
+  //  - descriptionUrdu falls back to description instead of '' (the
+  //    Urdu narration used to vanish on every refresh);
+  //  - account names include the Urdu name the lines query already
+  //    selects (matching the "Name (اردو)" format AccountingView
+  //    creates locally);
+  //  - partyName is resolved from parties by ref_id in
+  //    fetchJournalEntries below.
+  const accountLabel = (line: Row): string => {
+    const name = str(line.account?.name);
+    const urdu = str(line.account?.urdu_name);
+    return urdu && urdu !== name ? `${name} (${urdu})` : name;
+  };
   return {
     id: str(r.id),
     entryNumber: str(r.voucher_number),
     entryDate: str(r.entry_date),
     description: str(r.description),
-    descriptionUrdu: '',
+    descriptionUrdu: str(r.description),
     debitAccountCode: str(debitLine.account?.account_code),
-    debitAccountName: str(debitLine.account?.name),
+    debitAccountName: accountLabel(debitLine),
     creditAccountCode: str(creditLine.account?.account_code),
-    creditAccountName: str(creditLine.account?.name),
+    creditAccountName: accountLabel(creditLine),
     amount: Math.max(num(debitLine.debit), num(creditLine.credit)),
     partyId: optStr(r.ref_id),
     partyName: undefined,
@@ -799,7 +811,31 @@ export async function fetchJournalEntries(db: Db, limit = 1000): Promise<General
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) throw error;
-  return (data as Row[]).map(mapJournal);
+  const entries = (data as Row[]).map(mapJournal);
+  // Resolve partyName from ref_id (no FK on journal_entries.ref_id, so
+  // PostgREST cannot embed parties — one small follow-up query instead).
+  // Best-effort: a failed lookup leaves partyName undefined, never
+  // fails the whole journal fetch.
+  const partyIds = [...new Set(entries.map((e) => e.partyId).filter(Boolean))] as string[];
+  if (partyIds.length > 0) {
+    try {
+      const { data: partyRows, error: partyErr } = await db
+        .from('parties')
+        .select('id, name, urdu_name')
+        .in('id', partyIds);
+      if (!partyErr && partyRows) {
+        const byId = new Map(
+          (partyRows as Row[]).map((p) => [str(p.id), str(p.urdu_name) || str(p.name)])
+        );
+        for (const e of entries) {
+          if (e.partyId && byId.has(e.partyId)) e.partyName = byId.get(e.partyId);
+        }
+      }
+    } catch {
+      // partyName stays undefined — display falls back to party lookup.
+    }
+  }
+  return entries;
 }
 
 export async function fetchProfiles(db: Db): Promise<UserProfile[]> {
@@ -909,7 +945,7 @@ export async function fetchAll(db: Db): Promise<{ state: Partial<AppState>; fail
     guard('inventory', fetchProducts(db)),
     guard('accounts', fetchAccounts(db)),
     guard('employees', fetchEmployees(db)),
-    guard('mandiRates', fetchMandiRates(db, 1)),
+    guard('mandiRates', fetchMandiRates(db, 90)),
     guard('dayClosing', fetchDayClosing(db)),
   ]);
 
@@ -927,9 +963,13 @@ export async function fetchAll(db: Db): Promise<{ state: Partial<AppState>; fail
   if (inventory !== undefined) state.inventory = inventory;
   if (accounts !== undefined) state.accounts = accounts;
   if (employees !== undefined) state.employees = employees;
-  if (mandiRates !== undefined && mandiRates.length > 0) {
-    state.todayMandiRate = mandiRates[0].broilerRatePer40kg;
-    state.mandiRateDate = mandiRates[0].marketDate;
+  if (mandiRates !== undefined) {
+    // Full history for the Reports rate-history tab (reference data).
+    state.mandiRates = mandiRates;
+    if (mandiRates.length > 0) {
+      state.todayMandiRate = mandiRates[0].broilerRatePer40kg;
+      state.mandiRateDate = mandiRates[0].marketDate;
+    }
   }
   if (dayClosing) state.dayClosing = dayClosing;
   if (Object.keys(state).length === 0) {

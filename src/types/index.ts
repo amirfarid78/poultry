@@ -341,6 +341,21 @@ export interface ExpenseItem {
   createdAt: string;
 }
 
+/** One row of the mandi_rates table (daily market rate history).
+ *  Reference data: the server copy wins on reconcile (see lib/remote.ts).
+ *  Defined here (not lib/db.ts) so AppState can hold the history without a
+ *  store -> db import cycle; lib/db.ts re-exports it for existing callers. */
+export interface MandiRate {
+  id: string;
+  marketDate: string; // YYYY-MM-DD
+  city: string;
+  broilerRatePer40kg: number;
+  layerRatePer40kg?: number;
+  desiRatePer40kg?: number;
+  notes?: string;
+  createdAt: string;
+}
+
 export interface GeneralJournalEntry {
   id: string;
   entryNumber: string;

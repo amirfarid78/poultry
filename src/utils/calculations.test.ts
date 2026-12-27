@@ -1,10 +1,32 @@
-import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance } from './calculations';
+import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle } from './calculations';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
 import { reconcileState } from '../lib/remote';
 import { describeOutboxEntry } from '../lib/sync';
 import { createBlankState, type AppState } from '../services/store';
 import type { OutboxEntry } from '../lib/offline';
-import type { Invoice, Purchase, LedgerEntry, Party } from '../types';
+import type { Invoice, Purchase, LedgerEntry, Party, ExpenseItem, ReceiptVoucher, GeneralJournalEntry, AccountItem, Vehicle, InventoryItem, MandiRate } from '../types';
+import {
+  computeDailySalePurchaseProfit,
+  computeProfitReconciliation,
+  computeAgingSummary,
+  computeCashBook,
+  computeExpenseByHead,
+  computeStockReport,
+  computeRateHistory,
+  computeTopParties,
+  computeDayClosingReport,
+  computeTrialBalance,
+  computeAccountingChecks,
+  computePeriodPnL,
+  computeBalanceSheet,
+  computeCashFlowSummary,
+  computeOpeningPosition,
+  validateJournalEntry,
+  journalPartyEffect,
+  normalBalanceForAccount,
+  ACCOUNT_NORMAL_BALANCE,
+  CASH_ACCOUNT_FOR_MODE,
+} from './reports';
 
 /**
  * Verification test runner for core poultry sales formulas
@@ -902,6 +924,884 @@ export function runAcceptanceTests() {
       details: `Expected INV-2767/REC-9222/PUR-127/JV-201/expenses -> Got ${inv.label}/${rec.label}/${pur.label}/${jv.label}/${bare.label}`
     });
   }
+
+  // ---- Phase B (27 Dec 2026): "Paisa Circle" (پیسے کا چکر) — total
+  // ---- money circulating in the business right now.
+  const pcAcct = (code: string, balance: number) => ({ code, balance });
+  const pcParty = (partyType: string, currentBalance: number) => ({ partyType, currentBalance });
+
+  // Test 38: CLIENT'S OWN EXAMPLE — cash in pocket Rs 500,000 (5 lakh),
+  // shopkeepers' udhaar Rs 1,014,650 (the live KPI figure), mandi
+  // payables Rs 300,000, no bank/stock/advances.
+  // Total = 500,000 + 1,014,650 − 300,000 = 1,214,650.
+  {
+    const pc = computePaisaCircle({
+      accounts: [pcAcct('1010', 500000), pcAcct('1020', 0), pcAcct('1030', 0), pcAcct('1040', 0)],
+      parties: [
+        pcParty('customer', 600000),
+        pcParty('customer', 414650),
+        pcParty('customer', 0),
+        pcParty('supplier', 300000),
+      ],
+      inventory: [{ code: 'BR-LIVE', currentWeightKg: 0 }],
+    });
+    const passed =
+      pc.cashInHand === 500000 && pc.bankAndWallets === 0 &&
+      pc.receivables === 1014650 && pc.supplierPayables === 300000 &&
+      pc.customerAdvances === 0 && pc.supplierAdvances === 0 &&
+      pc.stockValue === 0 && pc.total === 1214650 &&
+      pc.customerCount === 3 && pc.receivableShopCount === 2;
+    results.push({
+      testName: 'Paisa Circle client example: cash 500,000 + udhaar 1,014,650 - mandi 300,000 = 1,214,650',
+      passed,
+      details: `Expected total 1214650 -> Got cash ${pc.cashInHand}, receivables ${pc.receivables}, payables ${pc.supplierPayables}, total ${pc.total}`
+    });
+  }
+
+  // Test 39: NEGATIVE BANK (live dashboard figures) — cash Rs 1,155,942,
+  // bank Rs −594,900, wallets 0 → liquidity Rs 561,042, exactly the
+  // existing KPI. The negative bank must stay signed, never clamped.
+  // Total = 561,042 + 1,014,650 − 300,000 = 1,275,692.
+  {
+    const pc = computePaisaCircle({
+      accounts: [pcAcct('1010', 1155942), pcAcct('1020', -594900)],
+      parties: [pcParty('customer', 1014650), pcParty('supplier', 300000)],
+      inventory: [],
+    });
+    const passed =
+      pc.cashInHand === 1155942 && pc.bankBalance === -594900 &&
+      pc.walletsBalance === 0 && pc.bankAndWallets === -594900 &&
+      pc.cashInHand + pc.bankAndWallets === 561042 && pc.total === 1275692;
+    results.push({
+      testName: 'Paisa Circle negative bank: cash 1,155,942 + bank -594,900 = liquidity 561,042, total 1,275,692',
+      passed,
+      details: `Expected bankAndWallets -594900, total 1275692 -> Got bankAndWallets ${pc.bankAndWallets}, total ${pc.total}`
+    });
+  }
+
+  // Test 40: ADVANCES ON BOTH SIDES + WALLETS — cash 100,000; bank
+  // 50,000 + JazzCash 10,000 + Easypaisa 5,000 = 65,000; customers
+  // +200,000 udhaar and −30,000 advance; suppliers +80,000 payable and
+  // −20,000 advance (money of ours sitting with the mandi).
+  // Total = 100,000 + 65,000 + 200,000 + 20,000 − 80,000 − 30,000 = 275,000.
+  {
+    const pc = computePaisaCircle({
+      accounts: [pcAcct('1010', 100000), pcAcct('1020', 50000), pcAcct('1030', 10000), pcAcct('1040', 5000)],
+      parties: [
+        pcParty('customer', 200000),
+        pcParty('customer', -30000),
+        pcParty('supplier', 80000),
+        pcParty('supplier', -20000),
+      ],
+      inventory: [{ code: 'BR-LIVE', currentWeightKg: 0 }],
+    });
+    const passed =
+      pc.bankAndWallets === 65000 && pc.walletsBalance === 15000 &&
+      pc.receivables === 200000 && pc.customerAdvances === 30000 &&
+      pc.supplierPayables === 80000 && pc.supplierAdvances === 20000 &&
+      pc.total === 275000 &&
+      pc.payableSupplierCount === 1 && pc.supplierCount === 2;
+    results.push({
+      testName: 'Paisa Circle advances both sides: +supplier advance 20,000, -customer advance 30,000, total 275,000',
+      passed,
+      details: `Expected bankAndWallets 65000, total 275000 -> Got bankAndWallets ${pc.bankAndWallets}, custAdv ${pc.customerAdvances}, suppAdv ${pc.supplierAdvances}, total ${pc.total}`
+    });
+  }
+
+  // Test 41: STOCK VALUE at closing average cost — BR-LIVE 100 kg ×
+  // Rs 400/kg (closingStock.avgCostPerKg) = Rs 40,000. Other inventory
+  // rows are not live-bird stock and must not be valued here.
+  {
+    const pc = computePaisaCircle({
+      accounts: [pcAcct('1010', 500000)],
+      parties: [],
+      inventory: [
+        { code: 'BR-LIVE', currentWeightKg: 100 },
+        { code: 'FEED-1', currentWeightKg: 9999 },
+      ],
+      closingAvgCostPerKg: 400,
+      purchases: [{ purchaseDate: '2026-12-27', ratePer40kg: 20000 }],
+    });
+    const passed =
+      pc.stockKg === 100 && pc.stockRatePerKg === 400 &&
+      pc.stockValue === 40000 && pc.total === 540000;
+    results.push({
+      testName: 'Paisa Circle stock: BR-LIVE 100kg x avg cost 400 = 40,000 (avg cost beats latest rate)',
+      passed,
+      details: `Expected stockValue 40000, total 540000 -> Got stockKg ${pc.stockKg}, rate ${pc.stockRatePerKg}, stockValue ${pc.stockValue}, total ${pc.total}`
+    });
+  }
+
+  // Test 42: STOCK RATE FALLBACK — no closing cost, so latest live
+  // purchase rate / 40 (16,000/40 = 400/kg); a later VOID purchase at
+  // 20,000 must not set the rate. 50 kg × 400 = 20,000. And with no
+  // purchase on record at all the rate/value are honestly 0.
+  {
+    const pc = computePaisaCircle({
+      accounts: [],
+      parties: [],
+      inventory: [{ code: 'BR-LIVE', currentWeightKg: 50 }],
+      closingAvgCostPerKg: 0,
+      purchases: [
+        { purchaseDate: '2026-12-25', ratePer40kg: 12000 },
+        { purchaseDate: '2026-12-27', ratePer40kg: 16000 },
+        { purchaseDate: '2026-12-28', ratePer40kg: 20000, isVoid: true },
+      ],
+    });
+    const noRate = computePaisaCircle({
+      accounts: [],
+      parties: [],
+      inventory: [{ code: 'BR-LIVE', currentWeightKg: 50 }],
+    });
+    const passed =
+      pc.stockRatePerKg === 400 && pc.stockValue === 20000 && pc.total === 20000 &&
+      noRate.stockRatePerKg === 0 && noRate.stockValue === 0 && noRate.total === 0;
+    results.push({
+      testName: 'Paisa Circle stock fallback: latest live rate 16,000/40 = 400/kg (void ignored); no rate = value 0',
+      passed,
+      details: `Expected rate 400, stockValue 20000, no-rate value 0 -> Got rate ${pc.stockRatePerKg}, stockValue ${pc.stockValue}, no-rate ${noRate.stockRatePerKg}/${noRate.stockValue}`
+    });
+  }
+
+  // Test 43: EMPTY / IRRELEVANT INPUTS — no accounts, an employee party
+  // and an unrelated COA account must not leak into the circle; total 0.
+  // Negative cash also stays signed.
+  {
+    const empty = computePaisaCircle({ accounts: [], parties: [], inventory: [] });
+    const pc = computePaisaCircle({
+      accounts: [pcAcct('1010', -5000), pcAcct('5010', 999999)],
+      parties: [pcParty('employee', 77777)],
+      inventory: [],
+    });
+    const passed =
+      empty.total === 0 && empty.cashInHand === 0 && empty.receivables === 0 &&
+      pc.cashInHand === -5000 && pc.receivables === 0 && pc.supplierPayables === 0 &&
+      pc.total === -5000;
+    results.push({
+      testName: 'Paisa Circle empty/irrelevant inputs: employee + expense account ignored, negative cash signed',
+      passed,
+      details: `Expected empty total 0, signed total -5000 -> Got empty ${empty.total}, total ${pc.total}`
+    });
+  }
+
+  // =========================================================================
+  // PHASE C — Reports suite (tests 44-53)
+  // =========================================================================
+  const repInv = (o: Record<string, unknown>) =>
+    ({
+      customerName: 'Cust', customerUrduName: '', mandiRatePer40kg: 16000,
+      saleRatePer40kg: 17000, chargesTotal: 0, receivedCash: 0, receivedAC: 0,
+      birdCount: 0, isVoid: false, createdAt: '2026-12-01T10:00:00Z', ...o,
+    }) as unknown as Invoice;
+  const repPur = (o: Record<string, unknown>) =>
+    ({
+      supplierName: 'Supp', ratePer40kg: 16000, mortalityKg: 0, birdCount: 0,
+      paidCash: 0, paidBank: 0, isVoid: false, createdAt: '2026-12-01T09:00:00Z', ...o,
+    }) as unknown as Purchase;
+  const repExp = (o: Record<string, unknown>) =>
+    ({
+      expenseNumber: 'EXP-1', category: 'fuel', categoryName: 'Fuel',
+      categoryUrduName: 'ڈیزل', paymentMode: 'cash', description: '',
+      createdAt: '2026-12-01T12:00:00Z', ...o,
+    }) as unknown as ExpenseItem;
+  const repParty = (o: Record<string, unknown>) =>
+    ({
+      name: 'Party', urduName: '', phone: '', whatsapp: '', currentBalance: 0, ...o,
+    }) as unknown as Party;
+  const repLedger = (o: Record<string, unknown>) =>
+    ({
+      entryDate: '2026-12-01', debit: 0, credit: 0, isVoid: false,
+      detail: '', detailUrdu: '', createdAt: '2026-12-01T10:00:00Z', ...o,
+    }) as unknown as LedgerEntry;
+
+  // Test 44: DAILY SALE-PURCHASE-PROFIT — daily rows sum to the period
+  // total; monthly rows group correctly across a month boundary.
+  {
+    const invs = [
+      repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-01', netWeightKg: 790, totalAmount: 331000 }),
+      repInv({ id: 'i2', invoiceNumber: 'INV-2', invoiceDate: '2026-12-02', netWeightKg: 782, totalAmount: 316000 }),
+      repInv({ id: 'i3', invoiceNumber: 'INV-3', invoiceDate: '2026-12-03', netWeightKg: 100, totalAmount: 42000 }),
+      repInv({ id: 'i4', invoiceNumber: 'INV-4', invoiceDate: '2026-12-03', netWeightKg: 999, totalAmount: 999999, isVoid: true }),
+    ];
+    const purs = [
+      repPur({ id: 'p1', purchaseNumber: 'PUR-1', purchaseDate: '2026-12-01', netWeightKg: 800, totalAmount: 320000 }),
+      repPur({ id: 'p2', purchaseNumber: 'PUR-2', purchaseDate: '2026-12-02', netWeightKg: 780, totalAmount: 308100 }),
+    ];
+    const exps = [
+      repExp({ id: 'e1', date: '2026-12-01', amount: 5000 }),
+      repExp({ id: 'e2', date: '2026-12-02', amount: 3000, category: 'labor' }),
+    ];
+    const r = computeDailySalePurchaseProfit(invs, purs, exps, '2026-12-01', '2026-12-03');
+    const sum = (pick: (x: (typeof r.rows)[number]) => number) =>
+      r.rows.reduce((s, x) => s + pick(x), 0);
+    const long = computeDailySalePurchaseProfit(invs, purs, exps, '2026-11-15', '2026-12-15');
+    const passed =
+      r.rows.length === 3 &&
+      r.totals.purchaseKg === 1580 && r.totals.purchaseRs === 628100 &&
+      r.totals.saleKg === 1672 && r.totals.saleRs === 689000 &&
+      r.totals.shortageKg === -92 && r.totals.grossProfit === 60900 &&
+      r.totals.expenses === 8000 && r.totals.netProfit === 52900 &&
+      sum((x) => x.grossProfit) === r.totals.grossProfit &&
+      sum((x) => x.netProfit) === r.totals.netProfit &&
+      sum((x) => x.shortageKg) === r.totals.shortageKg &&
+      r.rows[0].grossProfit === 11000 && r.rows[1].grossProfit === 7900 &&
+      r.rows[2].grossProfit === 42000 &&
+      long.monthlyRows.length === 2 &&
+      long.monthlyRows.reduce((s, x) => s + x.grossProfit, 0) === long.totals.grossProfit;
+    results.push({
+      testName: 'Reports daily profit: rows sum to totals (gross 60,900, net 52,900), monthly grouping ties',
+      passed,
+      details: `Expected gross 60900 net 52900 shortage -92 -> Got gross ${r.totals.grossProfit} net ${r.totals.netProfit} shortage ${r.totals.shortageKg}, monthly ${long.monthlyRows.length} rows`,
+    });
+  }
+
+  // Test 45: PROFIT RECONCILIATION — bills vs COGS; difference is the
+  // unsold-stock value change, both directions.
+  {
+    const purs = [repPur({ id: 'p1', purchaseNumber: 'PUR-1', purchaseDate: '2026-12-01', netWeightKg: 800, totalAmount: 320000, ratePer40kg: 16000 })];
+    const invs = [repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-01', netWeightKg: 600, totalAmount: 255000 })];
+    const exps = [repExp({ id: 'e1', date: '2026-12-01', amount: 5000 })];
+    const r = computeProfitReconciliation(invs, purs, exps, '2026-12-01', '2026-12-01');
+    // Same stock sold next day, nothing bought that day.
+    const invs2 = [repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-02', netWeightKg: 600, totalAmount: 255000 })];
+    const r2 = computeProfitReconciliation(invs2, purs, [], '2026-12-02', '2026-12-02');
+    const passed =
+      r.billsProfit === -65000 && r.cogsRs === 240000 && r.cogsProfit === 15000 &&
+      r.difference === 80000 && r.billsNetProfit === -70000 && r.cogsNetProfit === 10000 &&
+      r2.billsProfit === 255000 && r2.cogsProfit === 15000 && r2.difference === -240000;
+    results.push({
+      testName: 'Reports profit reconciliation: bills -65,000 vs COGS 15,000, diff +80,000 unsold stock (and -240,000 reverse)',
+      passed,
+      details: `Expected bills -65000 cogsProfit 15000 diff 80000 / reverse diff -240000 -> Got ${r.billsProfit}/${r.cogsProfit}/${r.difference} / ${r2.difference}`,
+    });
+  }
+
+  // Test 46: AGING SUMMARY — all customers + suppliers, FIFO buckets,
+  // totals, advance + opening-only parties surfaced via unagedDifference.
+  {
+    const parties = [
+      repParty({ id: 'cA', partyType: 'customer', name: 'A', currentBalance: 50000 }),
+      repParty({ id: 'cB', partyType: 'customer', name: 'B', currentBalance: -10000 }),
+      repParty({ id: 'cC', partyType: 'customer', name: 'C', currentBalance: 0 }),
+      repParty({ id: 'sS', partyType: 'supplier', name: 'S', currentBalance: 80000 }),
+      repParty({ id: 'sT', partyType: 'supplier', name: 'T', currentBalance: 5000 }),
+    ];
+    const entries = [
+      repLedger({ id: 'l1', partyId: 'cA', entryDate: '2026-11-01', debit: 30000 }),
+      repLedger({ id: 'l2', partyId: 'cA', entryDate: '2026-12-25', debit: 40000 }),
+      repLedger({ id: 'l3', partyId: 'cA', entryDate: '2026-12-26', credit: 20000 }),
+      repLedger({ id: 'l4', partyId: 'cB', entryDate: '2026-12-20', credit: 10000 }),
+      repLedger({ id: 'l5', partyId: 'sS', entryDate: '2026-12-10', debit: 100000 }),
+      repLedger({ id: 'l6', partyId: 'sS', entryDate: '2026-12-15', credit: 20000 }),
+    ];
+    const s = computeAgingSummary(parties, entries, '2026-12-27');
+    const a = s.customers[0];
+    const passed =
+      s.customers.length === 2 && a.partyId === 'cA' &&
+      a.buckets.current === 40000 && a.buckets.days30plus === 10000 &&
+      a.bucketTotal === 50000 && a.unagedDifference === 0 &&
+      s.customers[1].unagedDifference === -10000 &&
+      s.customerTotals.balance === 40000 && s.customerTotals.bucketTotal === 50000 &&
+      s.suppliers.length === 2 && s.suppliers[0].buckets.days16to30 === 80000 &&
+      s.suppliers[1].unagedDifference === 5000 &&
+      s.supplierTotals.balance === 85000 && s.supplierTotals.days16to30 === 80000;
+    results.push({
+      testName: 'Reports aging summary: customer buckets 40k current + 10k 30+, supplier 80k in 16-30, totals tie',
+      passed,
+      details: `Expected custBal 40000 suppBal 85000 -> Got ${s.customerTotals.balance}/${s.supplierTotals.balance}, A buckets ${JSON.stringify(a.buckets)}`,
+    });
+  }
+
+  // Test 47: CASH BOOK — running balance, opening anchor, tie-out to COA;
+  // bank book derives from the same documents; adjustment/void excluded.
+  {
+    const accounts = [
+      { code: '1010', name: 'Cash', urduName: '', category: 'asset', balance: 150000 },
+      { code: '1020', name: 'Bank', urduName: '', category: 'asset', balance: 20000 },
+    ] as AccountItem[];
+    const input = {
+      invoices: [
+        repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-01', netWeightKg: 100, totalAmount: 60000, receivedCash: 50000, receivedAC: 10000 }),
+        repInv({ id: 'i2', invoiceNumber: 'INV-2', invoiceDate: '2026-12-02', netWeightKg: 10, totalAmount: 777, receivedCash: 777, isVoid: true }),
+      ],
+      receipts: [
+        { id: 'r1', receiptNumber: 'REC-1', receiptDate: '2026-12-02', partyId: 'cA', partyType: 'customer', amount: 20000, paymentMode: 'cash', createdAt: '2026-12-02T10:00:00Z' },
+        { id: 'r2', receiptNumber: 'REC-2', receiptDate: '2026-12-02', partyId: 'sS', partyType: 'supplier', amount: 30000, paymentMode: 'cash', createdAt: '2026-12-02T11:00:00Z' },
+        { id: 'r3', receiptNumber: 'REC-3', receiptDate: '2026-12-02', partyId: 'cA', partyType: 'customer', amount: 9999, paymentMode: 'adjustment', createdAt: '2026-12-02T12:00:00Z' },
+      ] as unknown as ReceiptVoucher[],
+      purchases: [
+        repPur({ id: 'p1', purchaseNumber: 'PUR-1', purchaseDate: '2026-12-01', netWeightKg: 100, totalAmount: 45000, paidCash: 40000, paidBank: 5000 }),
+      ],
+      expenses: [
+        repExp({ id: 'e1', date: '2026-12-03', amount: 5000 }),
+        repExp({ id: 'e2', date: '2026-12-03', amount: 2000, category: 'electricity', paymentMode: 'bank_transfer' }),
+      ],
+      generalEntries: [
+        { id: 'j1', entryNumber: 'JV-1', entryDate: '2026-12-01', description: 'Opening cash', descriptionUrdu: '', debitAccountCode: '1010', creditAccountCode: '3010', amount: 100000, createdAt: '2026-12-01T08:00:00Z' },
+        { id: 'j2', entryNumber: 'JV-2', entryDate: '2026-12-03', description: 'Cash to bank', descriptionUrdu: '', debitAccountCode: '1020', creditAccountCode: '1010', amount: 10000, createdAt: '2026-12-03T09:00:00Z' },
+      ] as unknown as GeneralJournalEntry[],
+      parties: [repParty({ id: 'cA', partyType: 'customer', name: 'A' }), repParty({ id: 'sS', partyType: 'supplier', name: 'S' })],
+    };
+    const book = computeCashBook('1010', accounts, input, '2026-12-02', '2026-12-03');
+    const bank = computeCashBook('1020', accounts, input, '2026-12-01', '2026-12-31');
+    const passed =
+      book.openingAnchor === 65000 && book.periodOpeningBalance === 175000 &&
+      book.rows.length === 4 &&
+      book.rows[0].runningBalance === 195000 && book.rows[1].runningBalance === 165000 &&
+      book.periodIn === 20000 && book.periodOut === 45000 &&
+      book.periodClosingBalance === 150000 && book.coaBalance === 150000 &&
+      book.tieOutDifference === 0 && book.movementsAfterPeriodNet === 0 &&
+      bank.openingAnchor === 7000 && bank.periodClosingBalance === 20000 &&
+      bank.tieOutDifference === 0;
+    results.push({
+      testName: 'Reports cash book: anchor 65,000, running 175k->195k->165k->150k, tie-out diff 0; bank anchor 7,000',
+      passed,
+      details: `Expected anchor 65000 closing 150000 diff 0 -> Got anchor ${book.openingAnchor} closing ${book.periodClosingBalance} diff ${book.tieOutDifference}, bank anchor ${bank.openingAnchor}`,
+    });
+  }
+
+  // Test 48: EXPENSE BY HEAD — all 8 heads incl. shed_rent, shares,
+  // per-kg-sold, vehicle fuel split.
+  {
+    const exps = [
+      repExp({ id: 'e1', date: '2026-12-05', amount: 10000, vehicleId: 'v1' }),
+      repExp({ id: 'e2', date: '2026-12-06', amount: 6000, vehicleId: 'v2' }),
+      repExp({ id: 'e3', date: '2026-12-07', amount: 4000 }),
+      repExp({ id: 'e4', date: '2026-12-08', amount: 20000, category: 'labor' }),
+      repExp({ id: 'e5', date: '2026-12-09', amount: 15000, category: 'shed_rent' }),
+      repExp({ id: 'e6', date: '2026-12-10', amount: 5000, category: 'electricity' }),
+      repExp({ id: 'e7', date: '2026-11-30', amount: 99999, category: 'other' }),
+    ];
+    const invs = [repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-05', netWeightKg: 1000, totalAmount: 425000 })];
+    const vehicles = [
+      { id: 'v1', plateNumber: 'LEA-111' },
+      { id: 'v2', plateNumber: 'LEA-222' },
+    ] as unknown as Vehicle[];
+    const r = computeExpenseByHead(exps, invs, vehicles, '2026-12-01', '2026-12-31');
+    const shed = r.rows.find((x) => x.category === 'shed_rent');
+    const fuel = r.rows.find((x) => x.category === 'fuel');
+    const passed =
+      r.rows.length === 8 && r.total === 60000 && r.soldKg === 1000 &&
+      r.perKgSoldTotal === 60 &&
+      r.rows.reduce((s, x) => s + x.amount, 0) === r.total &&
+      shed?.amount === 15000 && shed?.sharePct === 25 && shed?.perKgSold === 15 &&
+      fuel?.amount === 20000 && fuel?.perKgSold === 20 &&
+      r.vehicleFuel.length === 3 && r.vehicleFuel[0].plateNumber === 'LEA-111' &&
+      r.vehicleFuel[0].amount === 10000 && r.vehicleFuel[2].amount === 4000;
+    results.push({
+      testName: 'Reports expense by head: 8 heads, total 60,000, shed_rent 15,000 (25%, Rs15/kg), fuel by vehicle',
+      passed,
+      details: `Expected total 60000 shed 15000 -> Got total ${r.total} shed ${shed?.amount}, vehicleFuel ${JSON.stringify(r.vehicleFuel)}`,
+    });
+  }
+
+  // Test 49: STOCK RECONCILIATION — counter vs derived, unrecorded
+  // opening difference, period movement, mortality JV parsing, valuation.
+  {
+    const inventory = [
+      { id: 'inv1', code: 'BR-LIVE', name: 'Live Broiler', urduName: '', category: 'broiler', currentWeightKg: 1123.5, currentCount: 560, unit: 'kg' },
+    ] as InventoryItem[];
+    const purs = [
+      repPur({ id: 'p1', purchaseNumber: 'PUR-1', purchaseDate: '2026-11-01', netWeightKg: 1200, totalAmount: 450000, ratePer40kg: 15000, birdCount: 600 }),
+      repPur({ id: 'p2', purchaseNumber: 'PUR-2', purchaseDate: '2026-12-01', netWeightKg: 800, totalAmount: 340000, ratePer40kg: 17000, birdCount: 400, mortalityKg: 5 }),
+    ];
+    const invs = [
+      repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-11-15', netWeightKg: 500, totalAmount: 212500, birdCount: 250 }),
+      repInv({ id: 'i2', invoiceNumber: 'INV-2', invoiceDate: '2026-12-02', netWeightKg: 400, totalAmount: 170000, birdCount: 200 }),
+    ];
+    const jvs = [
+      { id: 'j1', entryNumber: 'JV-1', entryDate: '2026-12-01', description: 'Mortality: 10 kg — heat', descriptionUrdu: 'اموات: 10 کلو', debitAccountCode: '5040', creditAccountCode: '1060', amount: 4250, createdAt: '' },
+      { id: 'j2', entryNumber: 'JV-2', entryDate: '2026-12-01', description: 'Mortality: 99 kg — wrong account', descriptionUrdu: '', debitAccountCode: '5020', creditAccountCode: '1060', amount: 1, createdAt: '' },
+    ] as unknown as GeneralJournalEntry[];
+    const r = computeStockReport(inventory, purs, invs, jvs, '2026-12-01', '2026-12-31');
+    const passed =
+      r.counterKg === 1123.5 && r.derivedKgAllTime === 1090 &&
+      r.differenceKg === 33.5 && r.derivedBirdsAllTime === 550 &&
+      r.openingDerivedKg === 700 && r.purchasedKg === 800 && r.soldKg === 400 &&
+      r.mortalityJvKg === 10 && r.purchaseMortalityKg === 5 &&
+      r.closingDerivedKg === 1090 && r.shortageKg === 400 && r.shortagePct === 50 &&
+      r.avgPurchaseRatePerKg === 395 && r.latestPurchaseRatePerKg === 425 &&
+      r.counterValueAtAvg === 443783 && r.counterValueAtLatest === 477488;
+    results.push({
+      testName: 'Reports stock: counter 1123.5 vs derived 1090, difference 33.5kg, movement 700+800-400-10=1090',
+      passed,
+      details: `Expected derived 1090 diff 33.5 closing 1090 -> Got derived ${r.derivedKgAllTime} diff ${r.differenceKg} closing ${r.closingDerivedKg}`,
+    });
+  }
+
+  // Test 50: RATE HISTORY — kg-weighted purchase/sale rates, Lahore mandi
+  // preference, invoice fallback for missing mandi days.
+  {
+    const mandiRates = [
+      { id: 'm1', marketDate: '2026-12-01', city: 'Karachi', broilerRatePer40kg: 15000, createdAt: '2026-12-01T08:00:00Z' },
+      { id: 'm2', marketDate: '2026-12-01', city: 'Lahore', broilerRatePer40kg: 16000, createdAt: '2026-12-01T07:00:00Z' },
+      { id: 'm3', marketDate: '2026-12-03', city: 'Lahore', broilerRatePer40kg: 16200, createdAt: '2026-12-03T07:00:00Z' },
+    ] as MandiRate[];
+    const purs = [
+      repPur({ id: 'p1', purchaseNumber: 'PUR-1', purchaseDate: '2026-12-01', netWeightKg: 100, totalAmount: 38750, ratePer40kg: 15500 }),
+      repPur({ id: 'p2', purchaseNumber: 'PUR-2', purchaseDate: '2026-12-01', netWeightKg: 300, totalAmount: 119250, ratePer40kg: 15900 }),
+      repPur({ id: 'p3', purchaseNumber: 'PUR-3', purchaseDate: '2026-12-02', netWeightKg: 200, totalAmount: 80000, ratePer40kg: 16000 }),
+    ];
+    const invs = [
+      repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-01', netWeightKg: 100, totalAmount: 42500, saleRatePer40kg: 17000, mandiRatePer40kg: 15900 }),
+      repInv({ id: 'i2', invoiceNumber: 'INV-2', invoiceDate: '2026-12-01', netWeightKg: 300, totalAmount: 130500, saleRatePer40kg: 17400, mandiRatePer40kg: 16000 }),
+      repInv({ id: 'i3', invoiceNumber: 'INV-3', invoiceDate: '2026-12-02', netWeightKg: 200, totalAmount: 87500, saleRatePer40kg: 17500, mandiRatePer40kg: 16100 }),
+    ];
+    const r = computeRateHistory(mandiRates, invs, purs, '2026-12-01', '2026-12-03');
+    const passed =
+      r.rows.length === 3 &&
+      r.rows[0].mandiRate === 16000 && r.rows[0].mandiSource === 'mandi' &&
+      r.rows[0].purchaseRate === 15800 && r.rows[0].saleRate === 17300 &&
+      r.rows[1].mandiRate === 16100 && r.rows[1].mandiSource === 'invoice' &&
+      r.rows[1].purchaseRate === 16000 && r.rows[1].saleRate === 17500 &&
+      r.rows[2].mandiRate === 16200 && r.rows[2].purchaseRate === 0 &&
+      r.avgMandiRate === 16100 && r.weightedPurchaseRate === 15867 &&
+      r.weightedSaleRate === 17367;
+    results.push({
+      testName: 'Reports rate history: weighted purchase 15,800 / sale 17,300, mandi fallback from invoice',
+      passed,
+      details: `Expected wPurch 15867 wSale 17367 avgMandi 16100 -> Got ${r.weightedPurchaseRate}/${r.weightedSaleRate}/${r.avgMandiRate}, rows ${JSON.stringify(r.rows)}`,
+    });
+  }
+
+  // Test 51: TOP PARTIES + DEAD/SLOW — rankings, collections/paid incl.
+  // at-sale/at-purchase money, dead selection, zero-balance inactive count.
+  {
+    const parties = [
+      repParty({ id: 'cA', partyType: 'customer', name: 'A', currentBalance: 80000 }),
+      repParty({ id: 'cB', partyType: 'customer', name: 'B', currentBalance: 90000 }),
+      repParty({ id: 'cC', partyType: 'customer', name: 'C', currentBalance: 0 }),
+      repParty({ id: 'cD', partyType: 'customer', name: 'D', currentBalance: 0 }),
+      repParty({ id: 'cE', partyType: 'customer', name: 'E', currentBalance: 12345 }),
+      repParty({ id: 'sS', partyType: 'supplier', name: 'S', currentBalance: 300000 }),
+      repParty({ id: 'sT', partyType: 'supplier', name: 'T', currentBalance: 40000 }),
+      repParty({ id: 'emp', partyType: 'employee', name: 'Emp', currentBalance: 99999 }),
+    ];
+    const invs = [
+      repInv({ id: 'i1', invoiceNumber: 'INV-1', customerId: 'cA', invoiceDate: '2026-12-05', netWeightKg: 400, totalAmount: 170000, receivedCash: 100000 }),
+      repInv({ id: 'i2', invoiceNumber: 'INV-2', customerId: 'cA', invoiceDate: '2026-12-10', netWeightKg: 300, totalAmount: 130000 }),
+      repInv({ id: 'i3', invoiceNumber: 'INV-3', customerId: 'cC', invoiceDate: '2026-12-12', netWeightKg: 600, totalAmount: 250000, receivedCash: 250000 }),
+    ];
+    const receipts = [
+      { id: 'r1', receiptNumber: 'REC-1', receiptDate: '2026-12-15', partyId: 'cA', partyType: 'customer', amount: 50000, paymentMode: 'cash', createdAt: '' },
+      { id: 'r2', receiptNumber: 'REC-2', receiptDate: '2026-12-16', partyId: 'sS', partyType: 'supplier', amount: 100000, paymentMode: 'bank_transfer', createdAt: '' },
+    ] as unknown as ReceiptVoucher[];
+    const purs = [
+      repPur({ id: 'p1', purchaseNumber: 'PUR-1', supplierId: 'sS', purchaseDate: '2026-12-05', netWeightKg: 1200, totalAmount: 500000, paidCash: 200000 }),
+    ];
+    const entries = [
+      repLedger({ id: 'l1', partyId: 'cA', entryDate: '2026-12-20', debit: 130000 }),
+      repLedger({ id: 'l2', partyId: 'cB', entryDate: '2026-11-01', debit: 90000 }),
+      repLedger({ id: 'l3', partyId: 'cC', entryDate: '2026-12-26', credit: 250000 }),
+      repLedger({ id: 'l4', partyId: 'cD', entryDate: '2026-10-01', credit: 5000 }),
+      repLedger({ id: 'l5', partyId: 'sS', entryDate: '2026-12-25', debit: 500000 }),
+      repLedger({ id: 'l6', partyId: 'sT', entryDate: '2026-10-15', debit: 40000 }),
+    ];
+    const r = computeTopParties(
+      parties, invs, receipts, purs, entries,
+      '2026-12-01', '2026-12-31', '2026-12-27'
+    );
+    const passed =
+      r.topCustomers.length === 2 && r.topCustomers[0].partyId === 'cA' &&
+      r.topCustomers[0].salesRs === 300000 && r.topCustomers[0].salesKg === 700 &&
+      r.topCustomers[0].collections === 150000 &&
+      r.topCustomers[1].partyId === 'cC' &&
+      r.topSuppliers.length === 1 && r.topSuppliers[0].purchaseRs === 500000 &&
+      r.topSuppliers[0].paid === 300000 &&
+      r.deadAccounts.length === 3 &&
+      r.deadAccounts[0].partyId === 'cB' && r.deadAccounts[0].daysInactive === 56 &&
+      r.deadAccounts[0].agingBucket === '30+' &&
+      r.deadAccounts[1].partyId === 'sT' && r.deadAccounts[1].daysInactive === 73 &&
+      r.deadAccounts[2].partyId === 'cE' && r.deadAccounts[2].lastActivityDate === null &&
+      r.zeroBalanceInactiveCount === 1;
+    results.push({
+      testName: 'Reports top/dead: top customer A 300k/collections 150k, dead B(56d)+T(73d)+E(no entries), zero-inactive 1',
+      passed,
+      details: `Expected topA 300000 dead 3 zeroInactive 1 -> Got top ${r.topCustomers[0]?.salesRs} dead ${r.deadAccounts.map((d) => d.partyId).join(',')} zeroInactive ${r.zeroBalanceInactiveCount}`,
+    });
+  }
+
+  // Test 52: DAY CLOSING — derived sheet totals and cash movement tying
+  // to the cash book for the same date.
+  {
+    const input = {
+      invoices: [
+        repInv({ id: 'i1', invoiceNumber: 'INV-1', customerId: 'cA', invoiceDate: '2026-12-02', netWeightKg: 782, totalAmount: 316000, receivedCash: 200000, receivedAC: 50000 }),
+      ],
+      receipts: [
+        { id: 'r1', receiptNumber: 'REC-1', receiptDate: '2026-12-02', partyId: 'cA', partyType: 'customer', amount: 30000, paymentMode: 'cash', createdAt: '' },
+        { id: 'r2', receiptNumber: 'REC-2', receiptDate: '2026-12-02', partyId: 'cB', partyType: 'customer', amount: 10000, paymentMode: 'easypaisa', createdAt: '' },
+        { id: 'r3', receiptNumber: 'REC-3', receiptDate: '2026-12-02', partyId: 'sS', partyType: 'supplier', amount: 40000, paymentMode: 'cash', createdAt: '' },
+      ] as unknown as ReceiptVoucher[],
+      purchases: [
+        repPur({ id: 'p1', purchaseNumber: 'PUR-1', supplierId: 'sS', purchaseDate: '2026-12-02', netWeightKg: 780, totalAmount: 308100, paidCash: 100000, paidBank: 50000 }),
+      ],
+      expenses: [
+        repExp({ id: 'e1', date: '2026-12-02', amount: 5000 }),
+        repExp({ id: 'e2', date: '2026-12-02', amount: 2000, category: 'electricity', paymentMode: 'bank_transfer' }),
+      ],
+      generalEntries: [
+        { id: 'j1', entryNumber: 'JV-1', entryDate: '2026-12-02', description: 'Owner cash in', descriptionUrdu: '', debitAccountCode: '1010', creditAccountCode: '3010', amount: 20000, createdAt: '' },
+        { id: 'j2', entryNumber: 'JV-2', entryDate: '2026-12-02', description: 'Bank charges', descriptionUrdu: '', debitAccountCode: '5060', creditAccountCode: '1020', amount: 3000, createdAt: '' },
+      ] as unknown as GeneralJournalEntry[],
+      parties: [],
+    };
+    const r = computeDayClosingReport('2026-12-02', input);
+    const book = computeCashBook(
+      '1010',
+      [{ code: '1010', name: 'Cash', urduName: '', category: 'asset', balance: 0 }] as AccountItem[],
+      input,
+      '2026-12-02',
+      '2026-12-02'
+    );
+    const passed =
+      r.salesRs === 316000 && r.collections === 290000 &&
+      r.collectionsCash === 230000 && r.collectionsBankWallet === 60000 &&
+      r.supplierPayments === 190000 && r.expenses === 7000 &&
+      r.journalCashNet === 20000 && r.journalBankWalletNet === -3000 &&
+      r.cashExpectedMovement === 105000 && r.bankWalletExpectedMovement === 5000 &&
+      r.purchasedKg === 780 && r.soldKg === 782 && r.shortageKg === -2 &&
+      r.grossProfit === 7900 && r.netProfit === 900 &&
+      book.periodClosingBalance - book.periodOpeningBalance === r.cashExpectedMovement;
+    results.push({
+      testName: 'Reports day closing: sales 316k, collections 290k, cash movement +105k ties to cash book, net 900',
+      passed,
+      details: `Expected cashMove 105000 net 900 -> Got cashMove ${r.cashExpectedMovement} bankMove ${r.bankWalletExpectedMovement} net ${r.netProfit}`,
+    });
+  }
+
+  // Test 53: MANDI HISTORY RECONCILE + payment-mode map — reference data:
+  // server wins, empty server result keeps local (RLS guard), absent
+  // remote keeps local. Mode map is the shared App/Reports source.
+  {
+    const oldRate = { id: 'm-old', marketDate: '2026-12-01', city: 'Lahore', broilerRatePer40kg: 16000, createdAt: '' } as MandiRate;
+    const newRate = { id: 'm-new', marketDate: '2026-12-02', city: 'Lahore', broilerRatePer40kg: 16200, createdAt: '' } as MandiRate;
+    const prev: AppState = { ...createBlankState(), mandiRates: [oldRate] };
+    const serverWins = reconcileState(prev, { mandiRates: [newRate] }, []);
+    const emptyKeeps = reconcileState(prev, { mandiRates: [] }, []);
+    const absentKeeps = reconcileState(prev, {}, []);
+    const passed =
+      serverWins.mandiRates.length === 1 && serverWins.mandiRates[0].id === 'm-new' &&
+      emptyKeeps.mandiRates[0].id === 'm-old' &&
+      absentKeeps.mandiRates[0].id === 'm-old' &&
+      CASH_ACCOUNT_FOR_MODE.cash === '1010' &&
+      CASH_ACCOUNT_FOR_MODE.bank_transfer === '1020' &&
+      CASH_ACCOUNT_FOR_MODE.cheque === '1020' &&
+      CASH_ACCOUNT_FOR_MODE.jazzcash === '1030' &&
+      CASH_ACCOUNT_FOR_MODE.easypaisa === '1040' &&
+      CASH_ACCOUNT_FOR_MODE.adjustment === null;
+    results.push({
+      testName: 'Reports mandi history reconcile: server wins, empty/absent keeps local; mode->account map intact',
+      passed,
+      details: `Expected serverWins m-new, empty/absent m-old -> Got ${serverWins.mandiRates[0]?.id}/${emptyKeeps.mandiRates[0]?.id}/${absentKeeps.mandiRates[0]?.id}`,
+    });
+  }
+
+  // =========================================================================
+  // PHASE D — advanced accounting (tests 54-62)
+  // =========================================================================
+  const repAcct = (code: string, category: AccountItem['category'], balance: number) =>
+    ({ code, name: code, urduName: code, category, balance }) as AccountItem;
+  const repJV = (o: Record<string, unknown>) =>
+    ({
+      entryNumber: 'JV-1', entryDate: '2026-12-10', description: '', descriptionUrdu: '',
+      debitAccountCode: '5060', debitAccountName: '', creditAccountCode: '1010',
+      creditAccountName: '', amount: 0, createdBy: '', createdAt: '2026-12-10T10:00:00Z', ...o,
+    }) as unknown as GeneralJournalEntry;
+  const repRec = (o: Record<string, unknown>) =>
+    ({
+      receiptNumber: 'REC-1', receiptDate: '2026-12-05', partyId: 'c1', partyType: 'customer',
+      amount: 0, paymentMode: 'cash', previousBalance: 0, newBalance: 0, shareToken: '',
+      createdAt: '2026-12-05T10:00:00Z', isVoid: false, ...o,
+    }) as unknown as ReceiptVoucher;
+  // Balanced sample COA (stored balances in normal-balance terms; 1020
+  // overdrawn and 1060 mortality-credited are flipped to the Cr side).
+  const tbAccounts = [
+    repAcct('1010', 'asset', 50000),
+    repAcct('1020', 'asset', -10000),
+    repAcct('1050', 'asset', 40000),
+    repAcct('1060', 'asset', -5000),
+    repAcct('2010', 'liability', 30000),
+    repAcct('3010', 'equity', 13000),
+    repAcct('4010', 'revenue', 200000),
+    repAcct('5010', 'expense', 150000),
+    repAcct('5020', 'expense', 5000),
+    repAcct('5030', 'expense', 8000),
+    repAcct('5040', 'expense', 5000),
+  ];
+
+  // Test 54: TRIAL BALANCE — Dr = Cr on a consistent sample; negative
+  // balances flip side; group subtotals add to the grand totals.
+  {
+    const tb = computeTrialBalance(tbAccounts);
+    const bank = tb.rows.find((r) => r.code === '1020')!;
+    const stock = tb.rows.find((r) => r.code === '1060')!;
+    const groupDr = tb.groups.reduce((s, g) => s + g.debitTotal, 0);
+    const passed =
+      tb.totalDebit === 258000 && tb.totalCredit === 258000 && tb.balanced &&
+      tb.difference === 0 &&
+      bank.flipped && bank.credit === 10000 && bank.debit === 0 &&
+      stock.flipped && stock.credit === 5000 &&
+      groupDr === tb.totalDebit &&
+      tb.groups.map((g) => g.category).join(',') === 'asset,liability,equity,revenue,expense';
+    results.push({
+      testName: 'Phase D trial balance: Dr=Cr 258,000, flipped 1020/1060 on Cr side, groups sum to totals',
+      passed,
+      details: `Expected Dr/Cr 258000/258000 -> Got ${tb.totalDebit}/${tb.totalCredit} diff ${tb.difference}`,
+    });
+  }
+
+  // Test 55: TRIAL BALANCE difference is honest, never plugged — a
+  // one-sided +7,000 cash edit shows as exactly 7,000 Dr excess.
+  {
+    const edited = tbAccounts.map((a) => (a.code === '1010' ? { ...a, balance: a.balance + 7000 } : a));
+    const tb = computeTrialBalance(edited);
+    const passed = !tb.balanced && tb.difference === 7000;
+    results.push({
+      testName: 'Phase D trial balance: planted one-sided 7,000 shows as difference, not plugged',
+      passed,
+      details: `Expected diff 7000 unbalanced -> Got diff ${tb.difference} balanced=${tb.balanced}`,
+    });
+  }
+
+  // Test 56: INTEGRITY CHECKS detect planted differences per account,
+  // with the advances split inside 1050/2010 derived figures.
+  {
+    const accounts = tbAccounts.map((a) =>
+      a.code === '1050' ? { ...a, balance: 45000 }
+      : a.code === '2010' ? { ...a, balance: 25000 }
+      : a.code === '5010' ? { ...a, balance: 140000 }
+      : a
+    );
+    const checks = computeAccountingChecks({
+      accounts,
+      parties: [
+        repParty({ id: 'cA', partyType: 'customer', currentBalance: 50000 }),
+        repParty({ id: 'cB', partyType: 'customer', currentBalance: -10000 }),
+        repParty({ id: 'sS', partyType: 'supplier', currentBalance: 30000 }),
+        repParty({ id: 'sT', partyType: 'supplier', currentBalance: -5000 }),
+      ],
+      invoices: [repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-01', netWeightKg: 900, totalAmount: 200000, receivedCash: 20000 })],
+      receipts: [repRec({ id: 'r1', amount: 10000 })],
+      purchases: [repPur({ id: 'p1', purchaseNumber: 'PUR-1', purchaseDate: '2026-12-01', netWeightKg: 1000, totalAmount: 150000, ratePer40kg: 6000, paidCash: 5000 })],
+      expenses: [repExp({ id: 'e1', date: '2026-12-02', amount: 3000 })],
+      generalEntries: [repJV({ id: 'j1', debitAccountCode: '1010', creditAccountCode: '3010', amount: 2000 })],
+      inventory: [{ id: 'inv1', code: 'BR-LIVE', name: 'Live', urduName: '', category: 'broiler', currentWeightKg: 100, currentCount: 50, unit: 'kg' }] as InventoryItem[],
+    });
+    const byCode = new Map(checks.map((c) => [c.code, c]));
+    const passed =
+      byCode.get('1050')!.derivedBalance === 40000 && byCode.get('1050')!.difference === 5000 && !byCode.get('1050')!.ok &&
+      byCode.get('2010')!.derivedBalance === 25000 && byCode.get('2010')!.ok &&
+      byCode.get('4010')!.ok &&
+      byCode.get('5010')!.difference === -10000 && !byCode.get('5010')!.ok &&
+      // Cash derived: +20,000 sale +10,000 receipt −5,000 purchase −3,000 expense +2,000 JV = 24,000
+      byCode.get('1010')!.derivedBalance === 24000 && byCode.get('1010')!.difference === 26000 &&
+      // Stock value 100 kg × Rs 150 = 15,000 vs COA 1060 −5,000
+      byCode.get('1060')!.derivedBalance === 15000 && byCode.get('1060')!.difference === -20000;
+    results.push({
+      testName: 'Phase D integrity checks: 1050 diff 5,000, 5010 diff -10,000, cash anchor 26,000, 1060 diff -20,000; 2010/4010 OK',
+      passed,
+      details: `Got ${checks.map((c) => `${c.code}:${c.difference}`).join(' ')}`,
+    });
+  }
+
+  // Test 57: PERIOD P&L arithmetic — revenue, COGS of kg sold, 8 expense
+  // heads, mortality, net, per-kg, margin, bills-based comparison with
+  // difference = unsold stock change (100 kg × Rs 400).
+  {
+    const pnl = computePeriodPnL(
+      [
+        repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-01', netWeightKg: 600, totalAmount: 255000 }),
+        repInv({ id: 'i2', invoiceNumber: 'INV-2', invoiceDate: '2026-12-02', netWeightKg: 100, totalAmount: 42500 }),
+        repInv({ id: 'i0', invoiceNumber: 'INV-0', invoiceDate: '2026-11-30', netWeightKg: 100, totalAmount: 99999 }),
+      ],
+      [repPur({ id: 'p1', purchaseNumber: 'PUR-1', purchaseDate: '2026-12-01', netWeightKg: 800, totalAmount: 320000, ratePer40kg: 16000 })],
+      [
+        repExp({ id: 'e1', date: '2026-12-03', amount: 5000, category: 'fuel' }),
+        repExp({ id: 'e2', date: '2026-12-03', amount: 3000, category: 'labor' }),
+        repExp({ id: 'e3', date: '2026-12-04', amount: 2000, category: 'other' }),
+        repExp({ id: 'e4', date: '2026-12-04', amount: 1000, category: 'shed_rent' }),
+        repExp({ id: 'e0', date: '2026-11-30', amount: 7777, category: 'fuel' }),
+      ],
+      [repJV({ id: 'j1', entryDate: '2026-12-15', debitAccountCode: '5040', creditAccountCode: '1060', amount: 4000 })],
+      '2026-12-01',
+      '2026-12-31'
+    );
+    const passed =
+      pnl.revenue === 297500 && pnl.soldKg === 700 && pnl.cogs === 280000 &&
+      pnl.grossProfit === 17500 && pnl.expenseHeads.length === 8 &&
+      pnl.expenseHeads.find((h) => h.category === 'fuel')!.amount === 5000 &&
+      pnl.totalExpenses === 11000 && pnl.mortality === 4000 && pnl.netProfit === 2500 &&
+      Math.abs(pnl.profitPerKg - 2500 / 700) < 0.001 &&
+      Math.abs(pnl.marginPct - (2500 / 297500) * 100) < 0.001 &&
+      pnl.purchaseBills === 320000 && pnl.billsNetProfit === -37500 &&
+      pnl.billsDifference === 40000;
+    results.push({
+      testName: 'Phase D period P&L: rev 297,500 COGS 280,000 net 2,500; bills net -37,500; diff 40,000 = unsold 100kg',
+      passed,
+      details: `Expected net 2500 billsNet -37500 diff 40000 -> Got net ${pnl.netProfit} billsNet ${pnl.billsNetProfit} diff ${pnl.billsDifference}`,
+    });
+  }
+
+  // Test 58: BALANCE SHEET classification — customer advances are a
+  // liability, supplier advances + staff advances are assets; equation
+  // ties; paisa-circle / working-capital reconciliation ties.
+  {
+    const bs = computeBalanceSheet({
+      accounts: [
+        repAcct('1010', 'asset', 50000), repAcct('1020', 'asset', -10000),
+        repAcct('1030', 'asset', 5000), repAcct('1040', 'asset', 0),
+        repAcct('1060', 'asset', -5000), repAcct('3010', 'equity', 20000),
+      ],
+      parties: [
+        repParty({ id: 'cA', partyType: 'customer', currentBalance: 40000 }),
+        repParty({ id: 'cB', partyType: 'customer', currentBalance: -7000 }),
+        repParty({ id: 'sS', partyType: 'supplier', currentBalance: 30000 }),
+        repParty({ id: 'sT', partyType: 'supplier', currentBalance: -4000 }),
+      ],
+      employees: [
+        { id: 'e1', advanceBalance: 6000 },
+        { id: 'e2', advanceBalance: -1000 },
+      ] as never,
+      inventory: [{ id: 'inv1', code: 'BR-LIVE', name: 'Live', urduName: '', category: 'broiler', currentWeightKg: 100, currentCount: 50, unit: 'kg' }] as InventoryItem[],
+      invoices: [repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-01', netWeightKg: 900, totalAmount: 180000 })],
+      purchases: [repPur({ id: 'p1', purchaseNumber: 'PUR-1', purchaseDate: '2026-12-01', netWeightKg: 1000, totalAmount: 150000, ratePer40kg: 6000 })],
+      generalEntries: [],
+    });
+    const passed =
+      bs.receivables === 40000 && bs.customerAdvances === 7000 &&
+      bs.supplierPayables === 30000 && bs.supplierAdvances === 4000 &&
+      bs.staffAdvances === 6000 && bs.staffPayable === 1000 &&
+      bs.stockValue === 15000 && bs.totalAssets === 110000 &&
+      bs.totalLiabilities === 38000 && bs.retainedEarnings === 52000 &&
+      bs.totalLiabilitiesEquity === 110000 && bs.equationDifference === 0 &&
+      bs.paisaCircleTotal === 67000 && bs.netWorkingCapital === 57000 &&
+      bs.netWorkingCapital + bs.stockValue === bs.assetsMinusLiabilities;
+    results.push({
+      testName: 'Phase D balance sheet: advances both sides, staff advance asset, A=L+E 110,000, paisa 67,000 / NWC 57,000 tie',
+      passed,
+      details: `Expected A 110000 L 38000 RE 52000 -> Got A ${bs.totalAssets} L ${bs.totalLiabilities} RE ${bs.retainedEarnings} paisa ${bs.paisaCircleTotal} nwc ${bs.netWorkingCapital}`,
+    });
+  }
+
+  // Test 59: CASH FLOW — net movement ties exactly to the derived
+  // cash/bank/wallet book movement; 'adjustment' documents excluded
+  // and reported separately; own-account JV transfer nets to zero.
+  {
+    const cf = computeCashFlowSummary(
+      [repAcct('1010', 'asset', 100000), repAcct('1020', 'asset', 0), repAcct('1030', 'asset', 0), repAcct('1040', 'asset', 0)],
+      {
+        invoices: [repInv({ id: 'i1', invoiceNumber: 'INV-1', invoiceDate: '2026-12-05', netWeightKg: 100, totalAmount: 100000, receivedCash: 30000, receivedAC: 10000 })],
+        receipts: [
+          repRec({ id: 'r1', amount: 20000 }),
+          repRec({ id: 'r2', amount: 5000, paymentMode: 'adjustment' }),
+          repRec({ id: 'r3', amount: 15000, partyType: 'supplier', paymentMode: 'bank_transfer' }),
+          repRec({ id: 'r4', amount: 2000, partyType: 'employee' }),
+        ],
+        purchases: [repPur({ id: 'p1', purchaseNumber: 'PUR-1', purchaseDate: '2026-12-04', netWeightKg: 100, totalAmount: 40000, paidCash: 25000, paidBank: 5000 })],
+        expenses: [
+          repExp({ id: 'e1', date: '2026-12-06', amount: 4000, category: 'fuel' }),
+          repExp({ id: 'e2', date: '2026-12-06', amount: 3000, category: 'labor', paymentMode: 'adjustment' }),
+          repExp({ id: 'e3', date: '2026-12-06', amount: 1000, category: 'other', paymentMode: 'jazzcash' }),
+        ],
+        generalEntries: [
+          repJV({ id: 'j1', entryDate: '2026-12-07', debitAccountCode: '1010', creditAccountCode: '3010', amount: 8000 }),
+          repJV({ id: 'j2', entryDate: '2026-12-07', debitAccountCode: '1020', creditAccountCode: '1010', amount: 6000 }),
+        ],
+        parties: [],
+      },
+      '2026-12-01',
+      '2026-12-31'
+    );
+    const passed =
+      cf.collectionsReceipts === 20000 && cf.collectionsAtSale === 40000 &&
+      cf.totalInflows === 60000 && cf.totalOutflows === 52000 &&
+      cf.operatingNet === 8000 && cf.journalCashNet === 8000 &&
+      cf.netCashMovement === 16000 && cf.bookMovement === 16000 &&
+      cf.tieDifference === 0 &&
+      cf.closingBalance - cf.openingBalance === 16000 &&
+      cf.adjustmentCollections === 5000 && cf.adjustmentExpenses === 3000;
+    results.push({
+      testName: 'Phase D cash flow: in 60,000 out 52,000 journal +8,000 net 16,000 ties to book movement',
+      passed,
+      details: `Expected net/book 16000/16000 -> Got net ${cf.netCashMovement} book ${cf.bookMovement} tie ${cf.tieDifference}`,
+    });
+  }
+
+  // Test 60: JV VALIDATION + PARTY EFFECT — same-account and
+  // non-positive amount rejected; supplier JV via 2010 moves the
+  // supplier khata symmetrically to customer via 1050.
+  {
+    const same = validateJournalEntry({ debitAccountCode: '1050', creditAccountCode: '1050', amount: 1000 });
+    const zero = validateJournalEntry({ debitAccountCode: '1050', creditAccountCode: '1010', amount: 0 });
+    const okEntry = validateJournalEntry({ debitAccountCode: '2010', creditAccountCode: '1010', amount: 5000 });
+    const suppUp = journalPartyEffect({ debitAccountCode: '5060', creditAccountCode: '2010', amount: 5000 }, 'supplier');
+    const suppDown = journalPartyEffect({ debitAccountCode: '2010', creditAccountCode: '1010', amount: 5000 }, 'supplier');
+    const custUp = journalPartyEffect({ debitAccountCode: '1050', creditAccountCode: '4010', amount: 5000 }, 'customer');
+    const custDown = journalPartyEffect({ debitAccountCode: '5060', creditAccountCode: '1050', amount: 5000 }, 'customer');
+    const mismatch = journalPartyEffect({ debitAccountCode: '2010', creditAccountCode: '1010', amount: 5000 }, 'customer');
+    const passed =
+      !same.ok && same.errors.includes('same_account') &&
+      !zero.ok && zero.errors.includes('amount_not_positive') &&
+      okEntry.ok &&
+      suppUp.applies && suppUp.balanceDelta === 5000 && suppUp.ledgerDebit === 5000 && suppUp.ledgerCredit === 0 &&
+      suppDown.applies && suppDown.balanceDelta === -5000 && suppDown.ledgerCredit === 5000 &&
+      custUp.balanceDelta === 5000 && custUp.ledgerDebit === 5000 &&
+      custDown.balanceDelta === -5000 && custDown.ledgerCredit === 5000 &&
+      !mismatch.applies && mismatch.balanceDelta === 0;
+    results.push({
+      testName: 'Phase D JV: same-account/zero rejected; supplier 2010 leg moves khata ±5,000 like customer 1050',
+      passed,
+      details: `Expected supp +5000/-5000 cust +5000/-5000 -> Got supp ${suppUp.balanceDelta}/${suppDown.balanceDelta} cust ${custUp.balanceDelta}/${custDown.balanceDelta}`,
+    });
+  }
+
+  // Test 61: OPENING POSITION summary — party openings split, COA
+  // figures, difference shown (assets − liabilities − capital).
+  {
+    const opening = computeOpeningPosition({
+      accounts: [repAcct('1010', 'asset', 40000), repAcct('3010', 'equity', 10000), repAcct('1050', 'asset', 0), repAcct('2010', 'liability', 0)],
+      parties: [
+        repParty({ id: 'cA', partyType: 'customer', openingBalance: 30000, currentBalance: 30000 }),
+        repParty({ id: 'cB', partyType: 'customer', openingBalance: -5000, currentBalance: -5000 }),
+        repParty({ id: 'sS', partyType: 'supplier', openingBalance: 20000, currentBalance: 20000 }),
+        repParty({ id: 'sT', partyType: 'supplier', openingBalance: -3000, currentBalance: -3000 }),
+      ],
+      employees: [],
+      inventory: [{ id: 'inv1', code: 'BR-LIVE', name: 'Live', urduName: '', category: 'broiler', currentWeightKg: 0, currentCount: 0, unit: 'kg' }] as InventoryItem[],
+      invoices: [],
+      purchases: [],
+      generalEntries: [],
+    });
+    const passed =
+      opening.customerOpeningReceivables === 30000 && opening.customerOpeningAdvances === 5000 &&
+      opening.supplierOpeningPayables === 20000 && opening.supplierOpeningAdvances === 3000 &&
+      opening.openingAssets === 73000 && opening.openingLiabilities === 25000 &&
+      opening.difference === 38000;
+    results.push({
+      testName: 'Phase D opening position: assets 73,000 liabilities 25,000 capital 10,000 difference 38,000',
+      passed,
+      details: `Expected A 73000 L 25000 diff 38000 -> Got A ${opening.openingAssets} L ${opening.openingLiabilities} diff ${opening.difference}`,
+    });
+  }
+
+  // Test 62: NORMAL-BALANCE map covers all 15 seeded codes; unknown
+  // codes fall back to category.
+  {
+    const passed =
+      Object.keys(ACCOUNT_NORMAL_BALANCE).length === 15 &&
+      ACCOUNT_NORMAL_BALANCE['1050'] === 'debit' && ACCOUNT_NORMAL_BALANCE['1060'] === 'debit' &&
+      ACCOUNT_NORMAL_BALANCE['2010'] === 'credit' && ACCOUNT_NORMAL_BALANCE['4010'] === 'credit' &&
+      ACCOUNT_NORMAL_BALANCE['5040'] === 'debit' &&
+      normalBalanceForAccount({ code: '1121', category: 'asset' }) === 'debit' &&
+      normalBalanceForAccount({ code: '2090', category: 'liability' }) === 'credit';
+    results.push({
+      testName: 'Phase D normal-balance map: 15 seeded codes + category fallback',
+      passed,
+      details: `Expected 15 codes -> Got ${Object.keys(ACCOUNT_NORMAL_BALANCE).length}`,
+    });
+  }
+
 
   return results;
 }

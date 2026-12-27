@@ -18,7 +18,8 @@ import {
   Calendar,
   CheckCircle2,
   DollarSign,
-  Trash2
+  Trash2,
+  Building2
 } from 'lucide-react';
 
 interface ExpensesViewProps {
@@ -60,7 +61,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     { id: 'labor', nameEn: 'Driver & Labor Wages', nameUr: 'ڈرائیور و لیبر مزدوری', icon: Users },
     { id: 'food_chai', nameEn: 'Staff Chai & Food', nameUr: 'اسٹاف چائے و کھانا', icon: Coffee },
     { id: 'repairs', nameEn: 'Vehicle & Cage Repairs', nameUr: 'گاڑی و پنجرے مرمت', icon: Wrench },
-    { id: 'electricity', nameEn: 'Shed Electricity & Rent', nameUr: 'شیڈ بجلی بل و کرایہ', icon: Zap },
+    { id: 'shed_rent', nameEn: 'Shed Rent', nameUr: 'شیڈ کرایہ', icon: Building2 },
+    { id: 'electricity', nameEn: 'Shed Electricity', nameUr: 'شیڈ بجلی بل', icon: Zap },
     { id: 'feed_misc', nameEn: 'Feed & Medicine Misc', nameUr: 'فیڈ و ادویات متفرق', icon: Receipt },
     { id: 'other', nameEn: 'General Expenses', nameUr: 'دیگر متفرق اخراجات', icon: DollarSign },
   ];

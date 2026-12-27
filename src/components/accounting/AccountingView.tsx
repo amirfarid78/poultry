@@ -12,7 +12,24 @@ import {
   InventoryItem,
   Employee
 } from '../../types';
-import { formatPKR, computeFifoProfit } from '../../utils/calculations';
+import { formatPKR } from '../../utils/calculations';
+import {
+  computeTrialBalance,
+  computeAccountingChecks,
+  computePeriodPnL,
+  computeBalanceSheet,
+  computeCashFlowSummary,
+  computeOpeningPosition,
+  validateJournalEntry,
+  journalPartyEffect,
+} from '../../utils/reports';
+import {
+  PeriodSelector,
+  defaultPeriodState,
+  periodRange,
+  type PeriodState,
+} from '../reports/PeriodSelector';
+import { downloadFile } from '../../utils/exportImport';
 import { nextDocNumber } from '../../utils/docNumbers';
 import { 
   DollarSign, 
@@ -38,6 +55,42 @@ import {
   Trash2,
   Check
 } from 'lucide-react';
+
+// --- Phase D formatting / export helpers (same pattern as ReportsView) ----
+const rs = (n: number) => `Rs ${Math.round(n).toLocaleString('en-US')}`;
+const rsSigned = (n: number) =>
+  n < 0 ? `-Rs ${Math.abs(Math.round(n)).toLocaleString('en-US')}` : rs(n);
+
+function downloadCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+  const esc = (v: string | number) => {
+    const s = String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv =
+    '\uFEFF' + [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
+  downloadFile(csv, filename, 'text/csv;charset=utf-8;');
+}
+
+const PrintCsvButtons: React.FC<{ isUrdu: boolean; onCsv?: () => void }> = ({ isUrdu, onCsv }) => (
+  <div className="no-print flex flex-wrap items-center gap-2">
+    <button
+      onClick={() => window.print()}
+      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition"
+    >
+      <Printer className="w-3.5 h-3.5" />
+      {isUrdu ? 'پرنٹ' : 'Print'}
+    </button>
+    {onCsv && (
+      <button
+        onClick={onCsv}
+        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold transition"
+      >
+        <Download className="w-3.5 h-3.5" />
+        CSV
+      </button>
+    )}
+  </div>
+);
 
 interface AccountingViewProps {
   accounts: AccountItem[];
@@ -82,7 +135,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const todayStr = todayPKT();
 
-  const [activeTab, setActiveTab] = useState<'roznamcha' | 'chart' | 'pnl' | 'balance_sheet'>('roznamcha');
+  const [activeTab, setActiveTab] = useState<
+    'roznamcha' | 'chart' | 'trial_balance' | 'journal' | 'pnl' | 'balance_sheet' | 'cashflow'
+  >('roznamcha');
+  // Phase D period states: P&L defaults to all-time (previous behaviour),
+  // cash-flow summary defaults to this month like the Reports tabs.
+  const [pnlAllTime, setPnlAllTime] = useState(true);
+  const [pnlPeriod, setPnlPeriod] = useState<PeriodState>(defaultPeriodState);
+  const [cashPeriod, setCashPeriod] = useState<PeriodState>(defaultPeriodState);
+  // JV register filters (blank = all dates).
+  const [jvFrom, setJvFrom] = useState('');
+  const [jvTo, setJvTo] = useState('');
+  const [jvSearch, setJvSearch] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [typeFilter, setTypeFilter] = useState<'all' | 'cash' | 'sales' | 'purchases' | 'expenses' | 'journal'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -150,10 +214,24 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     setTimeout(() => setClosingNotice(null), 4000);
   };
 
+  // JV form validation (Phase D): debit ≠ credit account, amount > 0.
+  const jvValidation = validateJournalEntry({
+    debitAccountCode: jDebitCode,
+    creditAccountCode: jCreditCode,
+    amount: jAmount,
+  });
+  const jvParty = parties.find((p) => p.id === jPartyId);
+  const jvPartyEffect = jvParty
+    ? journalPartyEffect(
+        { debitAccountCode: jDebitCode, creditAccountCode: jCreditCode, amount: jAmount },
+        jvParty.partyType
+      )
+    : null;
+
   // Submit General Journal Entry
   const handleSaveJournalEntry = (e: React.FormEvent) => {
     e.preventDefault();
-    if (jAmount <= 0) return;
+    if (!jvValidation.ok) return;
 
     const debitAcc = accounts.find(a => a.code === jDebitCode) || { name: 'Debit Account', urduName: 'ڈیبٹ کھاتہ' };
     const creditAcc = accounts.find(a => a.code === jCreditCode) || { name: 'Credit Account', urduName: 'کریڈٹ کھاتہ' };
@@ -402,75 +480,59 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     .filter(i => i.isCash && (i.category === 'cash_out' || i.category === 'expense' || i.category === 'journal'))
     .reduce((s, i) => s + i.debitAmount, 0);
 
-  // P&L Metrics — derived from LIVE documents, not COA balances. The COA
-  // balances are never maintained by daily flows (they showed Rs 0 revenue
-  // despite real sales), so revenue/COGS/expenses come from invoices,
-  // purchases and expense vouchers directly. Net MUST equal the lines shown.
-  // COGS is the latest-rate cost of the goods ACTUALLY SOLD — not Σ all
-  // purchases (stock still in the sheds is not a cost). On a day where
-  // more is sold than bought, that day's COGS is the day's purchase bills
-  // (see computeFifoProfit) — the excess kg came from older stock.
-  // Mortality is a separate loss line, not part of COGS: dead birds were never sold.
-  const liveInvoices = invoices.filter((i) => !i.isVoid);
-  const fifoProfit = computeFifoProfit(liveInvoices, purchases);
-  const totalRevenue = liveInvoices.reduce((s, i) => s + (i.totalAmount || 0), 0);
-  const totalCOGS = fifoProfit.totals.cogs;
-  const totalFuel = expenses.filter((e) => e.category === 'fuel').reduce((s, e) => s + (e.amount || 0), 0);
-  const totalSalaries = expenses.filter((e) => e.category === 'labor').reduce((s, e) => s + (e.amount || 0), 0);
-  const totalOtherExpenses = expenses
-    .filter((e) => e.category !== 'fuel' && e.category !== 'labor')
-    .reduce((s, e) => s + (e.amount || 0), 0);
-  // Mortality & weight loss: Dr 5040 JV amounts as recorded (valued at the
-  // mandi rate when the JV was posted — an existing approximation, used as-is).
-  const totalMortality = (generalEntries ?? [])
-    .filter((g) => g.debitAccountCode === '5040')
-    .reduce((s, g) => s + (g.amount || 0), 0);
-  const grossProfit = totalRevenue - totalCOGS;
-  const netProfit = totalRevenue - totalCOGS - totalFuel - totalSalaries - totalOtherExpenses - totalMortality;
-  const totalSalesKg = liveInvoices.reduce((s, i) => s + (i.netWeightKg || 0), 0);
-  const profitPerKg = totalSalesKg > 0 ? (netProfit / totalSalesKg) : 0;
-
-  // Balance Sheet — every figure from live data; nothing hardcoded. When a
-  // source is empty the figure is Rs 0 with a note, never a made-up number.
-  const balanceOf = (code: string) => accounts.find((a) => a.code === code)?.balance ?? 0;
-  const bsCash = balanceOf('1010');
-  const bsBank = accounts
-    .filter((a) => a.code === '1020' || a.code.startsWith('112'))
-    .reduce((s, a) => s + (a.balance || 0), 0);
-  const bsWallets = balanceOf('1030') + balanceOf('1040');
-  const bsUdhaar = parties
-    .filter((p) => p.partyType === 'customer')
-    .reduce((s, p) => s + Math.max(0, p.currentBalance || 0), 0);
-  const bsPayables = parties
-    .filter((p) => p.partyType === 'supplier')
-    .reduce((s, p) => s + Math.max(0, p.currentBalance || 0), 0);
-  const bsAdvances = employees
-    ? employees.reduce((s, e) => s + (e.advanceBalance || 0), 0)
-    : 0;
-  // Farm bird stock: BR-LIVE weight valued at ACTUAL purchase cost — the
-  // weighted-average cost of the unsold FIFO lots. Mandi rate is never the
-  // valuation basis. No purchase cost on record => value 0 with an honest
-  // note, never a fabricated rate.
-  const liveStockRow = inventory.find((i) => i.code === 'BR-LIVE');
-  const liveStockKg = liveStockRow?.currentWeightKg ?? 0;
-  const bsStockAvgCostPerKg =
-    fifoProfit.closingStock.avgCostPerKg > 0
-      ? fifoProfit.closingStock.avgCostPerKg
-      : (() => {
-          const latest = [...(purchases ?? [])]
-            .filter((p) => (p.ratePer40kg || 0) > 0)
-            .sort((a, b) => b.purchaseDate.localeCompare(a.purchaseDate))[0];
-          return latest ? latest.ratePer40kg / 40 : 0;
-        })();
-  const bsStockValue =
-    bsStockAvgCostPerKg > 0 ? Math.round(liveStockKg * bsStockAvgCostPerKg) : 0;
-  const bsTotalAssets = bsCash + bsBank + bsWallets + bsUdhaar + bsStockValue;
-  const bsTotalLiabilities = bsPayables + bsAdvances;
-  const bsOwnerCapital = balanceOf('3010');
-  // Retained earnings is the balancing plug — labelled as such in the UI,
-  // not presented as a measured figure.
-  const bsRetainedEarnings = bsTotalAssets - bsTotalLiabilities - bsOwnerCapital;
-  const bsTotalLiabEquity = bsTotalLiabilities + bsOwnerCapital + bsRetainedEarnings;
+  // ---- Phase D derivations (pure functions in utils/reports.ts) ----------
+  // P&L is derived from LIVE documents, not COA balances; COGS is the
+  // latest-rate cost of the kg actually sold (computeFifoProfit inside
+  // computePeriodPnL), mortality is the Dr 5040 JV total, and the
+  // bills-based profit (sale − purchase bills) is shown alongside with
+  // the difference = unsold-stock change, as in Reports tab 1.
+  const pnlRange = pnlAllTime
+    ? { startDate: '0000-01-01', endDate: '9999-12-31' }
+    : periodRange(pnlPeriod);
+  const pnl = computePeriodPnL(
+    invoices, purchases, expenses, generalEntries, pnlRange.startDate, pnlRange.endDate
+  );
+  const cashRange = periodRange(cashPeriod);
+  const cashFlow = computeCashFlowSummary(
+    accounts,
+    { invoices, receipts, purchases, expenses, generalEntries, parties },
+    cashRange.startDate,
+    cashRange.endDate
+  );
+  const trialBalance = computeTrialBalance(accounts);
+  const accountingChecks = computeAccountingChecks({
+    accounts, parties, invoices, receipts, purchases, expenses, generalEntries, inventory,
+  });
+  const checkByCode = new Map(accountingChecks.map((c) => [c.code, c]));
+  const bs = computeBalanceSheet({
+    accounts, parties, employees, inventory, invoices, purchases, generalEntries,
+  });
+  const opening = computeOpeningPosition({
+    accounts, parties, employees, inventory, invoices, purchases, generalEntries,
+  });
+  // JV register rows (newest first), filtered by date range + search.
+  const jvRows = [...generalEntries]
+    .filter((g) => (!jvFrom || g.entryDate >= jvFrom) && (!jvTo || g.entryDate <= jvTo))
+    .filter((g) => {
+      const q = jvSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        g.entryNumber.toLowerCase().includes(q) ||
+        (g.description || '').toLowerCase().includes(q) ||
+        (g.descriptionUrdu || '').includes(q) ||
+        (g.partyName || '').toLowerCase().includes(q) ||
+        g.debitAccountCode.includes(q) ||
+        g.creditAccountCode.includes(q)
+      );
+    })
+    .sort((a, b) => b.entryDate.localeCompare(a.entryDate) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const accountLabel = (code: string, fallbackName: string) => {
+    const acc = accounts.find((a) => a.code === code);
+    return acc ? `${code} — ${acc.urduName || acc.name}` : `${code} — ${fallbackName}`;
+  };
+  const partyNameFor = (g: GeneralJournalEntry) =>
+    g.partyName || parties.find((p) => p.id === g.partyId)?.urduName ||
+    parties.find((p) => p.id === g.partyId)?.name || '—';
 
   return (
     <div className="space-y-6">
@@ -490,12 +552,15 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
         {/* Sub Tabs & Action Controls */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
+          <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
             {[
-              { id: 'roznamcha', labelEn: 'Roznamcha Daybook', labelUr: 'روزنامچہ بہی (Daybook)' },
+              { id: 'roznamcha', labelEn: 'Roznamcha Daybook', labelUr: 'روزنامچہ بہی' },
               { id: 'chart', labelEn: 'Chart of Accounts', labelUr: 'کھاتہ جات لسٹ' },
+              { id: 'trial_balance', labelEn: 'Trial Balance', labelUr: 'ٹرائل بیلنس' },
+              { id: 'journal', labelEn: 'Journal Register', labelUr: 'جرنل رجسٹر' },
               { id: 'pnl', labelEn: 'Profit & Loss', labelUr: 'نفع و نقصان' },
               { id: 'balance_sheet', labelEn: 'Balance Sheet', labelUr: 'بیلنس شیٹ' },
+              { id: 'cashflow', labelEn: 'Cash Flow', labelUr: 'کیش فلو خلاصہ' },
             ].map((t) => (
               <button
                 key={t.id}
@@ -789,8 +854,10 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         </div>
       )}
 
-      {/* TAB 2: CHART OF ACCOUNTS */}
+      {/* TAB 2: CHART OF ACCOUNTS (Phase D: category subtotals, normal
+          balance, derived-vs-COA badges, opening-position explainer) */}
       {activeTab === 'chart' && (
+        <div className="space-y-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -799,26 +866,47 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </h3>
               <p className="text-[11px] text-slate-500">
                 {isUrdu
-                  ? 'افتتاحی بیلنس ایک بار درج کریں — نقد، بینک، ادھار، واجبات جیسا گنا گیا۔ تبدیلی کے بعد محفوظ کریں۔'
-                  : 'Set opening balances once — cash, bank, receivables, payables as counted. Press Save after editing.'}
+                  ? 'افتتاحی بیلنس ایک بار درج کریں — نقد، بینک، ادھار، واجبات جیسا گنا گیا۔ تبدیلی کے بعد محفوظ کریں۔ نیا کھاتہ بنانا/حذف کرنا ابھی دستیاب نہیں (مستقبل میں)۔'
+                  : 'Set opening balances once — cash, bank, receivables, payables as counted. Press Save after editing. Creating/deleting accounts is not available yet (future).'}
               </p>
             </div>
-            <button
-              onClick={handleSaveBalances}
-              disabled={!hasBalanceEdits}
-              className={`px-4 py-2 rounded-xl text-xs font-bold shadow-sm transition ${
-                hasBalanceEdits
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  : 'bg-slate-100 text-slate-400 cursor-not-allowed'
-              }`}
-            >
-              {isUrdu ? 'بیلنس محفوظ کریں' : 'Save Balances'}
-              {hasBalanceEdits && (
-                <span className="ml-1.5 text-[10px] bg-white/25 px-1.5 py-0.5 rounded-full">
-                  {isUrdu ? 'غیر محفوظ تبدیلیاں' : 'unsaved changes'}
-                </span>
-              )}
-            </button>
+            <div className="flex items-center gap-2">
+              <PrintCsvButtons
+                isUrdu={isUrdu}
+                onCsv={() =>
+                  downloadCsv(
+                    `Chart_of_Accounts_${todayStr}.csv`,
+                    ['Code', 'Account', 'Urdu Name', 'Category', 'Normal Balance', 'Balance (PKR)', 'Derived (PKR)', 'Difference (PKR)'],
+                    trialBalance.rows.map((r) => {
+                      const chk = checkByCode.get(r.code);
+                      return [
+                        r.code, r.name, r.urduName, r.category,
+                        r.normalBalance === 'debit' ? 'Debit' : 'Credit',
+                        r.balance,
+                        chk ? chk.derivedBalance : '',
+                        chk ? chk.difference : '',
+                      ];
+                    })
+                  )
+                }
+              />
+              <button
+                onClick={handleSaveBalances}
+                disabled={!hasBalanceEdits}
+                className={`px-4 py-2 rounded-xl text-xs font-bold shadow-sm transition ${
+                  hasBalanceEdits
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                {isUrdu ? 'بیلنس محفوظ کریں' : 'Save Balances'}
+                {hasBalanceEdits && (
+                  <span className="ml-1.5 text-[10px] bg-white/25 px-1.5 py-0.5 rounded-full">
+                    {isUrdu ? 'غیر محفوظ تبدیلیاں' : 'unsaved changes'}
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
           {accounts.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
@@ -833,116 +921,572 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   <tr>
                     <th className="p-3 border-b">{isUrdu ? 'کوڈ' : 'Code'}</th>
                     <th className="p-3 border-b">{isUrdu ? 'اکاؤنٹ کا نام' : 'Account Name'}</th>
-                    <th className="p-3 border-b">{isUrdu ? 'کیٹیگری' : 'Category'}</th>
+                    <th className="p-3 border-b">{isUrdu ? 'معمول بیلنس' : 'Normal Balance'}</th>
+                    <th className="p-3 border-b text-right">{isUrdu ? 'دستاویزات سے اخذ شدہ' : 'Derived from Records'}</th>
                     <th className="p-3 border-b text-right">{isUrdu ? 'بیلنس (روپے)' : 'Balance (PKR)'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {accounts.map((acc) => (
-                    <tr key={acc.code} className="hover:bg-slate-50">
-                      <td className="p-3 font-mono font-bold text-slate-900">{acc.code}</td>
-                      <td className="p-3 font-medium">
-                        <span>{acc.name}</span>
-                        <span className="font-urdu text-emerald-800 mr-2 text-[13px]"> ({acc.urduName})</span>
-                      </td>
-                      <td className="p-3 capitalize">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
-                          {acc.category}
-                        </span>
-                      </td>
-                      <td className="p-3 text-right">
-                        <input
-                          type="number"
-                          value={editedBalances[acc.code] ?? acc.balance}
-                          onChange={(e) => setEditedBalances((prev) => ({
-                            ...prev,
-                            [acc.code]: parseFloat(e.target.value) || 0,
-                          }))}
-                          className={`w-32 px-2 py-1 rounded-lg border text-right font-mono font-bold text-slate-900 ${
-                            editedBalances[acc.code] !== undefined
-                              ? 'border-amber-400 bg-amber-50'
-                              : 'border-slate-300'
-                          }`}
-                          aria-label={`Balance for ${acc.name}`}
-                        />
-                      </td>
-                    </tr>
+                  {trialBalance.groups.map((group) => (
+                    <React.Fragment key={group.category}>
+                      <tr className="bg-emerald-50">
+                        <td colSpan={5} className="p-2 font-black text-emerald-900">
+                          {group.category === 'asset' ? (isUrdu ? 'اثاثہ جات (Assets)' : 'Assets')
+                            : group.category === 'liability' ? (isUrdu ? 'واجبات (Liabilities)' : 'Liabilities')
+                            : group.category === 'equity' ? (isUrdu ? 'سرمایہ (Equity)' : 'Equity')
+                            : group.category === 'revenue' ? (isUrdu ? 'آمدنی (Revenue)' : 'Revenue')
+                            : (isUrdu ? 'اخراجات (Expenses)' : 'Expenses')}
+                        </td>
+                      </tr>
+                      {group.rows.map((row) => {
+                        const acc = accounts.find((a) => a.code === row.code)!;
+                        const chk = checkByCode.get(row.code);
+                        return (
+                          <tr key={row.code} className="hover:bg-slate-50">
+                            <td className="p-3 font-mono font-bold text-slate-900">{row.code}</td>
+                            <td className="p-3 font-medium">
+                              <span>{row.name}</span>
+                              <span className="font-urdu text-emerald-800 mr-2 text-[13px]"> ({row.urduName})</span>
+                              {row.flipped && (
+                                <span className="ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                  {isUrdu ? 'الٹی طرف بیلنس' : 'opposite-side balance'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-3">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${row.normalBalance === 'debit' ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                                {row.normalBalance === 'debit' ? (isUrdu ? 'ڈیبٹ (بنام)' : 'Debit') : (isUrdu ? 'کریڈٹ (بہ جمع)' : 'Credit')}
+                              </span>
+                            </td>
+                            <td className="p-3 text-right font-mono">
+                              {chk ? (
+                                <span>
+                                  {rsSigned(chk.derivedBalance)}
+                                  <span className={`block text-[10px] font-bold ${chk.ok ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                    {chk.ok
+                                      ? (isUrdu ? '✓ کھاتے سے ملتا ہے' : '✓ matches COA')
+                                      : `${isUrdu ? 'فرق' : 'diff'} ${rsSigned(chk.difference)}`}
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="text-slate-300">—</span>
+                              )}
+                            </td>
+                            <td className="p-3 text-right">
+                              <input
+                                type="number"
+                                value={editedBalances[acc.code] ?? acc.balance}
+                                onChange={(e) => setEditedBalances((prev) => ({
+                                  ...prev,
+                                  [acc.code]: parseFloat(e.target.value) || 0,
+                                }))}
+                                className={`w-32 px-2 py-1 rounded-lg border text-right font-mono font-bold text-slate-900 ${
+                                  editedBalances[acc.code] !== undefined
+                                    ? 'border-amber-400 bg-amber-50'
+                                    : 'border-slate-300'
+                                }`}
+                                aria-label={`Balance for ${acc.name}`}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      <tr className="bg-slate-50 font-bold text-slate-900">
+                        <td colSpan={4} className="p-2 text-right">
+                          {isUrdu ? 'ذیلی میزان:' : 'Subtotal:'}
+                        </td>
+                        <td className="p-2 text-right font-mono">
+                          {rsSigned(group.rows.reduce((s, r) => s + r.balance, 0))}
+                        </td>
+                      </tr>
+                    </React.Fragment>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
         </div>
+
+        {/* Opening balances explainer + position summary (read-only) */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+          <h3 className="text-sm font-black text-slate-900">
+            {isUrdu ? 'ابتدائی بیلنس — رہنمائی و خلاصہ' : 'Opening Balances — Guide & Summary'}
+          </h3>
+          <div className="text-xs text-slate-600 space-y-1.5 leading-relaxed">
+            <p>
+              {isUrdu
+                ? 'ابتدائی بیلنس چار جگہ درج ہوتے ہیں اور چاروں کا آپس میں ملنا ضروری ہے: (1) ہر گاہک/سپلائر کا ابتدائی بیلنس اس کے کھاتے میں، (2) نقد/بینک/سرمایہ اوپر والے چارٹ میں، (3) مرغ اسٹاک (BR-LIVE کلو)، (4) کوئیک سیٹ اپ میں ابتدائی کیش۔'
+                : 'Opening balances live in four places and all four must agree: (1) each customer/supplier opening balance in their khata, (2) cash/bank/capital in the chart above, (3) bird stock (BR-LIVE kg), (4) opening cash in quick setup.'}
+            </p>
+            <p>
+              {isUrdu
+                ? 'اہم: گاہک/سپلائر کے ابتدائی بیلنس خود بخود 1050/2010 میں درج نہیں ہوتے، اس لیے ٹرائل بیلنس کا فرق اکثر یہی ابتدائی رقوم ہوتی ہیں۔ نیچے کا خلاصہ صرف پڑھنے کے لیے ہے — یہاں سے کوئی تبدیلی محفوظ نہیں ہوتی۔ نقد/بینک موجودہ بیلنس ہیں (ابتداء کے بعد کی تجارت سمیت)، اس لیے فرق میں محفوظ منافع بھی شامل ہے۔'
+                : 'Important: party opening balances do not post to 1050/2010 automatically, so the trial-balance difference is often exactly those opening amounts. The summary below is read-only. Cash/bank are current balances (including trading since opening), so the difference also contains retained profit.'}
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-1.5">
+              <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کا ابتدائی ادھار' : 'Customer opening udhaar'}</span><span className="font-mono font-bold">{rs(opening.customerOpeningReceivables)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کی ابتدائی پیشگی' : 'Customer opening advances'}</span><span className="font-mono font-bold">{rs(opening.customerOpeningAdvances)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'سپلائرز کا ابتدائی دینا' : 'Supplier opening payables'}</span><span className="font-mono font-bold">{rs(opening.supplierOpeningPayables)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'سپلائرز کو ابتدائی پیشگی' : 'Supplier opening advances'}</span><span className="font-mono font-bold">{rs(opening.supplierOpeningAdvances)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'اسٹاک (سافٹ ویئر ریکارڈ کے مطابق)' : 'Stock (per software record)'}</span><span className="font-mono font-bold">{opening.stockKg.toLocaleString()} kg · {rs(opening.stockValue)}</span></div>
+              {Math.abs(opening.stockDifferenceKg) > 0.05 && (
+                <div className="flex justify-between text-amber-800 font-bold">
+                  <span>{isUrdu ? 'کاؤنٹر بمقابلہ دستاویزی اسٹاک فرق' : 'Counter vs derived stock difference'}</span>
+                  <span className="font-mono">{opening.stockDifferenceKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg</span>
+                </div>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex justify-between"><span>{isUrdu ? 'نقد+بینک+والٹ (1010–1040)' : 'Cash+bank+wallets (1010–1040)'}</span><span className="font-mono font-bold">{rsSigned(opening.cashBankWallets)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'بقایا جات کھاتہ (1050)' : 'Receivables COA (1050)'}</span><span className="font-mono font-bold">{rsSigned(opening.coaReceivables)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'واجبات کھاتہ (2010)' : 'Payables COA (2010)'}</span><span className="font-mono font-bold">{rsSigned(opening.coaPayables)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'مالک کا سرمایہ (3010)' : 'Owner capital (3010)'}</span><span className="font-mono font-bold">{rsSigned(opening.ownerCapital)}</span></div>
+              <div className="flex justify-between border-t pt-1.5"><span>{isUrdu ? 'ابتدائی اثاثے (خلاصہ)' : 'Opening assets (summary)'}</span><span className="font-mono font-bold">{rsSigned(opening.openingAssets)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'ابتدائی واجبات (خلاصہ)' : 'Opening liabilities (summary)'}</span><span className="font-mono font-bold">{rsSigned(opening.openingLiabilities)}</span></div>
+              <div className={`flex justify-between rounded-lg px-2 py-1.5 font-black ${opening.difference === 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}`}>
+                <span>{isUrdu ? 'فرق (اثاثے − واجبات − سرمایہ)' : 'Difference (assets − liabilities − capital)'}</span>
+                <span className="font-mono">{rsSigned(opening.difference)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        </div>
       )}
 
-      {/* TAB 3: PROFIT & LOSS STATEMENT */}
-      {activeTab === 'pnl' && (
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4 max-w-3xl mx-auto">
-          <div className="border-b pb-3 text-center">
-            <h3 className="text-lg font-black text-slate-900">
-              {isUrdu ? 'گوشوارہ نفع و نقصان (Profit & Loss Statement)' : 'Profit & Loss Statement'}
-            </h3>
-            <span className="text-xs text-slate-500 font-mono">
-              {isUrdu
-                ? 'لائیو انوائسز، خریداریوں اور اخراجات سے — تمام ریکارڈ شدہ مدت'
-                : 'From live invoices, purchases & expenses — all recorded'}
-            </span>
+      {/* TAB: TRIAL BALANCE + INTEGRITY CHECKS (Phase D) */}
+      {activeTab === 'trial_balance' && (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-black text-slate-900">
+                  {isUrdu ? 'ٹرائل بیلنس (Trial Balance)' : 'Trial Balance'}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {isUrdu
+                    ? 'تمام کھاتے معمول بیلنس کی طرف؛ منفی بیلنس الٹی طرف دکھایا گیا ہے۔ فرق چھپایا نہیں گیا — نیچے جانچ پینل وجہ بتاتا ہے۔'
+                    : 'Every account on its normal-balance side; negative balances flip side. The difference is shown honestly — the checks panel below explains it.'}
+                </p>
+              </div>
+              <PrintCsvButtons
+                isUrdu={isUrdu}
+                onCsv={() =>
+                  downloadCsv(
+                    `Trial_Balance_${todayStr}.csv`,
+                    ['Code', 'Account', 'Urdu Name', 'Category', 'Normal Balance', 'Debit (PKR)', 'Credit (PKR)'],
+                    [
+                      ...trialBalance.rows.map((r) => [
+                        r.code, r.name, r.urduName, r.category,
+                        r.normalBalance === 'debit' ? 'Debit' : 'Credit',
+                        r.debit || '', r.credit || '',
+                      ]),
+                      ['', 'TOTAL', '', '', '', trialBalance.totalDebit, trialBalance.totalCredit],
+                      ['', 'DIFFERENCE (Dr-Cr)', '', '', '', trialBalance.difference, ''],
+                    ]
+                  )
+                }
+              />
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left border-collapse border border-slate-200">
+                <thead className="bg-slate-100 font-bold text-[11px] uppercase">
+                  <tr>
+                    <th className="p-2.5 border-r">{isUrdu ? 'کوڈ' : 'Code'}</th>
+                    <th className="p-2.5 border-r">{isUrdu ? 'کھاتہ' : 'Account'}</th>
+                    <th className="p-2.5 border-r text-right bg-rose-50 text-rose-950">{isUrdu ? 'ڈیبٹ / بنام (Dr)' : 'Debit (Dr)'}</th>
+                    <th className="p-2.5 text-right bg-emerald-50 text-emerald-950">{isUrdu ? 'کریڈٹ / بہ جمع (Cr)' : 'Credit (Cr)'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {trialBalance.groups.map((group) => (
+                    <React.Fragment key={group.category}>
+                      <tr className="bg-emerald-50">
+                        <td colSpan={4} className="p-2 font-black text-emerald-900">
+                          {group.category === 'asset' ? (isUrdu ? 'اثاثہ جات (Assets)' : 'Assets')
+                            : group.category === 'liability' ? (isUrdu ? 'واجبات (Liabilities)' : 'Liabilities')
+                            : group.category === 'equity' ? (isUrdu ? 'سرمایہ (Equity)' : 'Equity')
+                            : group.category === 'revenue' ? (isUrdu ? 'آمدنی (Revenue)' : 'Revenue')
+                            : (isUrdu ? 'اخراجات (Expenses)' : 'Expenses')}
+                        </td>
+                      </tr>
+                      {group.rows.map((r) => (
+                        <tr key={r.code} className="hover:bg-slate-50">
+                          <td className="p-2.5 font-mono font-bold border-r">{r.code}</td>
+                          <td className="p-2.5 border-r">
+                            <span className="font-medium">{r.name}</span>
+                            <span className="font-urdu text-emerald-800 mr-2"> ({r.urduName})</span>
+                            {r.flipped && (
+                              <span className="ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                {isUrdu ? 'الٹی طرف' : 'flipped'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-2.5 text-right font-mono font-bold text-rose-700 border-r">
+                            {r.debit > 0 ? rs(r.debit) : '—'}
+                          </td>
+                          <td className="p-2.5 text-right font-mono font-bold text-emerald-700">
+                            {r.credit > 0 ? rs(r.credit) : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="bg-slate-50 font-bold">
+                        <td colSpan={2} className="p-2 text-right border-r">{isUrdu ? 'ذیلی میزان:' : 'Subtotal:'}</td>
+                        <td className="p-2 text-right font-mono border-r">{rs(group.debitTotal)}</td>
+                        <td className="p-2 text-right font-mono">{rs(group.creditTotal)}</td>
+                      </tr>
+                    </React.Fragment>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-slate-200 font-black border-t-2 border-slate-400">
+                    <td colSpan={2} className="p-3 text-right border-r">{isUrdu ? 'کل میزان:' : 'Grand Total:'}</td>
+                    <td className="p-3 text-right font-mono border-r">{rs(trialBalance.totalDebit)}</td>
+                    <td className="p-3 text-right font-mono">{rs(trialBalance.totalCredit)}</td>
+                  </tr>
+                  <tr className={trialBalance.balanced ? 'bg-emerald-100 font-black text-emerald-950' : 'bg-amber-100 font-black text-amber-950'}>
+                    <td colSpan={2} className="p-3 text-right border-r">
+                      {trialBalance.balanced
+                        ? (isUrdu ? '✓ ٹرائل بیلنس برابر ہے' : '✓ Trial balance agrees')
+                        : (isUrdu ? 'فرق (ڈیبٹ − کریڈٹ) — وجہ نیچے جانچ میں دیکھیں:' : 'Difference (Dr − Cr) — see checks below:')}
+                    </td>
+                    <td colSpan={2} className="p-3 text-right font-mono">{rsSigned(trialBalance.difference)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
           </div>
 
-          <div className="space-y-3 text-xs divide-y divide-slate-100">
-            <div className="flex justify-between py-2 text-sm font-bold text-slate-900">
-              <span>{isUrdu ? 'آمدنی / مرغ فروخت (Revenue)' : 'Total Revenue (Chicken Sales):'}</span>
-              <span className="font-mono text-emerald-700">Rs {totalRevenue.toLocaleString()}</span>
+          {/* Integrity checks */}
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-slate-900">
+                {isUrdu ? 'کھاتوں کی جانچ (Integrity Checks)' : 'Integrity Checks'}
+                <span className="mr-2 text-[11px] font-bold text-slate-500">
+                  {accountingChecks.filter((c) => c.ok).length}/{accountingChecks.length} {isUrdu ? 'درست' : 'OK'}
+                </span>
+              </h3>
+              <PrintCsvButtons
+                isUrdu={isUrdu}
+                onCsv={() =>
+                  downloadCsv(
+                    `Accounting_Checks_${todayStr}.csv`,
+                    ['Code', 'Check', 'COA Balance (PKR)', 'Derived (PKR)', 'Difference (PKR)', 'Status'],
+                    accountingChecks.map((c) => [
+                      c.code, c.titleEn, c.coaBalance, c.derivedBalance, c.difference,
+                      c.ok ? 'OK' : 'DIFFERENCE',
+                    ])
+                  )
+                }
+              />
             </div>
-
-            <div className="flex justify-between py-2 text-slate-600">
-              <span>{isUrdu ? 'منفی: خریداری لاگت (Cost of Goods Sold):' : 'Less: Cost of Birds (COGS):'}</span>
-              <span className="font-mono text-rose-700">- Rs {totalCOGS.toLocaleString()}</span>
+            <div className="space-y-2">
+              {accountingChecks.map((c) => (
+                <div
+                  key={c.id}
+                  className={`p-3 rounded-xl border text-xs ${c.ok ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-black text-slate-900">
+                      {c.ok ? '✓' : '✗'} {isUrdu ? c.titleUr : c.titleEn}
+                    </span>
+                    <span className="font-mono font-bold">
+                      {isUrdu ? 'کھاتہ' : 'COA'} {rsSigned(c.coaBalance)} · {isUrdu ? 'اخذ شدہ' : 'Derived'} {rsSigned(c.derivedBalance)}
+                      {!c.ok && <span className="text-amber-800"> · {isUrdu ? 'فرق' : 'Diff'} {rsSigned(c.difference)}</span>}
+                    </span>
+                  </div>
+                  <p className="text-slate-600 mt-1">{isUrdu ? c.detailUr : c.detailEn}</p>
+                  {!c.ok && (
+                    <p className="text-amber-900 mt-1">
+                      <span className="font-bold">{isUrdu ? 'ممکنہ وجہ: ' : 'Likely cause: '}</span>
+                      {isUrdu ? c.causeUr : c.causeEn}
+                    </p>
+                  )}
+                </div>
+              ))}
             </div>
-
-            <div className="flex justify-between py-2 font-bold bg-slate-50 px-2 rounded-lg">
-              <span>{isUrdu ? 'خام نفع (Gross Profit):' : 'Gross Profit:'}</span>
-              <span className="font-mono text-emerald-800">Rs {grossProfit.toLocaleString()}</span>
-            </div>
-
-            <div className="flex justify-between py-2 text-slate-600">
-              <span>{isUrdu ? 'گاڑی پیٹرول و مرمت (Diesel & Vehicle):' : 'Vehicle Fuel & Maintenance:'}</span>
-              <span className="font-mono">- Rs {totalFuel.toLocaleString()}</span>
-            </div>
-
-            <div className="flex justify-between py-2 text-slate-600">
-              <span>{isUrdu ? 'اسٹاف تنخواہیں (Salaries & Labor):' : 'Salaries & Labor:'}</span>
-              <span className="font-mono">- Rs {totalSalaries.toLocaleString()}</span>
-            </div>
-
-            <div className="flex justify-between py-2 text-slate-600">
-              <span>{isUrdu ? 'دیگر اخراجات (Other Expenses):' : 'Other Expenses:'}</span>
-              <span className="font-mono">- Rs {totalOtherExpenses.toLocaleString()}</span>
-            </div>
-
-            <div className="flex justify-between py-2 text-slate-600">
-              <span>{isUrdu ? 'اموات و وزن کمی (Mortality & Weight Loss):' : 'Mortality & Weight Loss:'}</span>
-              <span className="font-mono">- Rs {totalMortality.toLocaleString()}</span>
-            </div>
-
-            <div className="flex justify-between py-3 text-base font-black bg-emerald-50 px-3 rounded-xl border border-emerald-200 text-emerald-950">
-              <span>{isUrdu ? 'خالص منافع (Net Profit):' : 'Net Profit:'}</span>
-              <span className="font-mono text-emerald-700">Rs {netProfit.toLocaleString()}</span>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-900 text-white flex items-center justify-between text-xs">
-            <span>{isUrdu ? 'فی کلو اوسط منافع مارجن:' : 'Profit Per Kg Metric:'}</span>
-            <span className="font-mono font-bold text-emerald-400 text-sm">
-              Rs {profitPerKg.toFixed(2)} / kg
-            </span>
           </div>
         </div>
       )}
 
-      {/* TAB 4: BALANCE SHEET */}
+      {/* TAB: JOURNAL REGISTER (Phase D) */}
+      {activeTab === 'journal' && (
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-black text-slate-900">
+                {isUrdu ? 'جرنل رجسٹر (Journal Register)' : 'Journal Register'}
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                {isUrdu
+                  ? 'تمام جنرل اینٹریز — حذف کرنے سے کھاتہ اور منسلک پارٹی بیلنس دونوں الٹ جاتے ہیں۔'
+                  : 'All general journal entries — deleting reverses the COA and the linked party balance.'}
+              </p>
+            </div>
+            <PrintCsvButtons
+              isUrdu={isUrdu}
+              onCsv={() =>
+                downloadCsv(
+                  `Journal_Register_${jvFrom || 'all'}_${jvTo || todayStr}.csv`,
+                  ['Entry No', 'Date', 'Debit Account', 'Credit Account', 'Amount (PKR)', 'Party', 'Narration'],
+                  jvRows.map((g) => [
+                    g.entryNumber, g.entryDate,
+                    accountLabel(g.debitAccountCode, g.debitAccountName),
+                    accountLabel(g.creditAccountCode, g.creditAccountName),
+                    Math.round(g.amount), partyNameFor(g),
+                    g.descriptionUrdu || g.description,
+                  ])
+                )
+              }
+            />
+          </div>
+          <div className="no-print flex flex-wrap items-center gap-2 text-xs">
+            <label className="font-bold text-slate-700">{isUrdu ? 'سے:' : 'From:'}</label>
+            <input type="date" value={jvFrom} onChange={(e) => setJvFrom(e.target.value)}
+              className="px-2 py-1.5 rounded-lg border border-slate-300" />
+            <label className="font-bold text-slate-700">{isUrdu ? 'تک:' : 'To:'}</label>
+            <input type="date" value={jvTo} onChange={(e) => setJvTo(e.target.value)}
+              className="px-2 py-1.5 rounded-lg border border-slate-300" />
+            {(jvFrom || jvTo) && (
+              <button onClick={() => { setJvFrom(''); setJvTo(''); }}
+                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg font-bold">
+                {isUrdu ? 'تمام مدت' : 'All dates'}
+              </button>
+            )}
+            <div className="relative min-w-48">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+              <input type="text" value={jvSearch} onChange={(e) => setJvSearch(e.target.value)}
+                placeholder={isUrdu ? 'اینٹری، پارٹی یا تفصیل تلاش کریں...' : 'Search entry, party, narration...'}
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300" />
+            </div>
+            <span className="font-mono font-bold bg-slate-100 px-2.5 py-1 rounded-lg">
+              {jvRows.length} {isUrdu ? 'اندراجات' : 'entries'} · {rs(jvRows.reduce((s, g) => s + g.amount, 0))}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse border border-slate-200">
+              <thead className="bg-slate-100 font-bold text-[11px] uppercase">
+                <tr>
+                  <th className="p-2.5 border-r">{isUrdu ? 'اینٹری #' : 'Entry #'}</th>
+                  <th className="p-2.5 border-r">{isUrdu ? 'تاریخ' : 'Date'}</th>
+                  <th className="p-2.5 border-r bg-rose-50 text-rose-950">{isUrdu ? 'بنام کھاتہ (Dr)' : 'Debit Account'}</th>
+                  <th className="p-2.5 border-r bg-emerald-50 text-emerald-950">{isUrdu ? 'بہ جمع کھاتہ (Cr)' : 'Credit Account'}</th>
+                  <th className="p-2.5 border-r text-right">{isUrdu ? 'رقم' : 'Amount'}</th>
+                  <th className="p-2.5 border-r">{isUrdu ? 'پارٹی' : 'Party'}</th>
+                  <th className="p-2.5 border-r">{isUrdu ? 'تفصیل' : 'Narration'}</th>
+                  <th className="p-2.5 no-print">{isUrdu ? 'عمل' : 'Action'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {jvRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="p-8 text-center text-slate-400">
+                      {isUrdu ? 'اس مدت میں کوئی جنرل اینٹری نہیں۔' : 'No journal entries in this range.'}
+                    </td>
+                  </tr>
+                ) : (
+                  jvRows.map((g) => (
+                    <tr key={g.id} className="hover:bg-slate-50">
+                      <td className="p-2.5 font-mono font-bold border-r">{g.entryNumber}</td>
+                      <td className="p-2.5 font-mono border-r">{g.entryDate}</td>
+                      <td className="p-2.5 border-r">{accountLabel(g.debitAccountCode, g.debitAccountName)}</td>
+                      <td className="p-2.5 border-r">{accountLabel(g.creditAccountCode, g.creditAccountName)}</td>
+                      <td className="p-2.5 text-right font-mono font-bold border-r">{rs(g.amount)}</td>
+                      <td className="p-2.5 border-r">{partyNameFor(g)}</td>
+                      <td className="p-2.5 border-r">
+                        {g.descriptionUrdu || g.description}
+                        {g.refNo && <span className="block text-[10px] text-slate-400 font-mono">{g.refNo}</span>}
+                      </td>
+                      <td className="p-2.5 no-print">
+                        {onDeleteGeneralEntry && (
+                          <button
+                            onClick={() => {
+                              const msg = isUrdu
+                                ? `اینٹری ${g.entryNumber} حذف کریں؟ کھاتہ بیلنس اور منسلک پارٹی بیلنس الٹ جائیں گے۔`
+                                : `Delete entry ${g.entryNumber}? COA and linked party balances will be reversed.`;
+                              if (window.confirm(msg)) onDeleteGeneralEntry(g.id);
+                            }}
+                            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold"
+                            title={isUrdu ? 'حذف کریں' : 'Delete'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {isUrdu ? 'حذف' : 'Delete'}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: PROFIT & LOSS STATEMENT (Phase D: period selector) */}
+      {activeTab === 'pnl' && (
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4 max-w-3xl mx-auto">
+          <div className="border-b pb-3 text-center space-y-2">
+            <h3 className="text-lg font-black text-slate-900">
+              {isUrdu ? 'گوشوارہ نفع و نقصان (Profit & Loss Statement)' : 'Profit & Loss Statement'}
+            </h3>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                onClick={() => setPnlAllTime(true)}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold transition ${
+                  pnlAllTime
+                    ? 'bg-emerald-600 text-white shadow'
+                    : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200'
+                }`}
+              >
+                {isUrdu ? 'تمام مدت' : 'All time'}
+              </button>
+              <div className={pnlAllTime ? 'opacity-50' : ''}>
+              <PeriodSelector
+                value={pnlPeriod}
+                onChange={(next) => { setPnlPeriod(next); setPnlAllTime(false); }}
+                language={language}
+              />
+              </div>
+              <PrintCsvButtons
+                isUrdu={isUrdu}
+                onCsv={() =>
+                  downloadCsv(
+                    `Profit_Loss_${pnlAllTime ? 'all' : `${pnlRange.startDate}_${pnlRange.endDate}`}.csv`,
+                    ['Line', 'Amount (PKR)'],
+                    [
+                      ['Revenue', pnl.revenue],
+                      ['COGS (kg sold)', pnl.cogs],
+                      ['Gross profit', pnl.grossProfit],
+                      ...pnl.expenseHeads.map((h) => [h.nameEn, -h.amount] as (string | number)[]),
+                      ['Mortality & weight loss', -pnl.mortality],
+                      ['Net profit', pnl.netProfit],
+                      ['Purchase bills (period)', pnl.purchaseBills],
+                      ['Bills-based net profit', pnl.billsNetProfit],
+                      ['Difference (unsold stock change)', pnl.billsDifference],
+                    ]
+                  )
+                }
+              />
+            </div>
+            <span className="block text-xs text-slate-500 font-mono">
+              {pnlAllTime
+                ? (isUrdu ? 'لائیو انوائسز، خریداریوں اور اخراجات سے — تمام ریکارڈ شدہ مدت' : 'From live invoices, purchases & expenses — all recorded')
+                : `${pnlRange.startDate} → ${pnlRange.endDate}`}
+              {pnl.isEstimate && (
+                <span className="block text-amber-700 font-bold">
+                  {isUrdu
+                    ? `⚠ ${pnl.estimatedKg.toLocaleString()} کلو کی لاگت تخمینہ ہے (خریداری ریکارڈ نہیں، منڈی ریٹ استعمال ہوا)`
+                    : `⚠ ${pnl.estimatedKg.toLocaleString()} kg costed at mandi proxy (no purchase on record) — estimate`}
+                </span>
+              )}
+            </span>
+          </div>
+
+          <div className="space-y-1 text-xs divide-y divide-slate-100">
+            <div className="flex justify-between py-2 text-sm font-bold text-slate-900">
+              <span>{isUrdu ? 'آمدنی / مرغ فروخت (Revenue)' : 'Total Revenue (Chicken Sales):'}
+                <span className="block text-[10px] text-slate-400 font-normal">{pnl.soldKg.toLocaleString()} kg</span>
+              </span>
+              <span className="font-mono text-emerald-700">{rs(pnl.revenue)}</span>
+            </div>
+            <div className="flex justify-between py-2 text-slate-600">
+              <span>{isUrdu ? 'منفی: بکے ہوئے مال کی لاگت (COGS):' : 'Less: Cost of Birds Sold (COGS):'}</span>
+              <span className="font-mono text-rose-700">- {rs(pnl.cogs)}</span>
+            </div>
+            <div className="flex justify-between py-2 font-bold bg-slate-50 px-2 rounded-lg">
+              <span>{isUrdu ? 'خام نفع (Gross Profit):' : 'Gross Profit:'}
+                <span className="text-[10px] text-slate-400 font-normal"> ({pnl.grossMarginPct.toFixed(1)}%)</span>
+              </span>
+              <span className="font-mono text-emerald-800">{rsSigned(pnl.grossProfit)}</span>
+            </div>
+            {pnl.expenseHeads.map((h) => (
+              <div key={h.category} className="flex justify-between py-1.5 text-slate-600">
+                <span>{isUrdu ? h.nameUr : h.nameEn}{h.count > 0 && <span className="text-[10px] text-slate-400"> ({h.count})</span>}</span>
+                <span className="font-mono">- {rs(h.amount)}</span>
+              </div>
+            ))}
+            <div className="flex justify-between py-2 text-slate-600">
+              <span>{isUrdu ? 'اموات و وزن کمی (Mortality & Weight Loss):' : 'Mortality & Weight Loss:'}</span>
+              <span className="font-mono">- {rs(pnl.mortality)}</span>
+            </div>
+            <div className="flex justify-between py-3 text-base font-black bg-emerald-50 px-3 rounded-xl border border-emerald-200 text-emerald-950">
+              <span>{isUrdu ? 'خالص منافع (Net Profit):' : 'Net Profit:'}</span>
+              <span className="font-mono text-emerald-700">{rsSigned(pnl.netProfit)}</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-900 text-white flex items-center justify-between">
+              <span>{isUrdu ? 'فی کلو منافع:' : 'Profit / kg:'}</span>
+              <span className="font-mono font-bold text-emerald-400">{rsSigned(pnl.profitPerKg)} / kg</span>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-900 text-white flex items-center justify-between">
+              <span>{isUrdu ? 'منافع مارجن:' : 'Net margin:'}</span>
+              <span className="font-mono font-bold text-emerald-400">{pnl.marginPct.toFixed(1)}%</span>
+            </div>
+          </div>
+
+          {/* Bills-based profit alongside (client's daily check) */}
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs space-y-1.5">
+            <div className="font-black text-amber-950">
+              {isUrdu ? 'بلز کی بنیاد پر منافع (فروخت − خریداری بلز)' : 'Bills-based profit (sale − purchase bills)'}
+            </div>
+            <div className="flex justify-between"><span>{isUrdu ? 'مدت کی خریداری بلز:' : 'Purchase bills in period:'}</span><span className="font-mono font-bold">{rs(pnl.purchaseBills)}</span></div>
+            <div className="flex justify-between"><span>{isUrdu ? 'بلز بنیاد خام منافع:' : 'Bills-based gross:'}</span><span className="font-mono font-bold">{rsSigned(pnl.billsGrossProfit)}</span></div>
+            <div className="flex justify-between"><span>{isUrdu ? 'بلز بنیاد خالص منافع (اخراجات و اموات کے بعد):' : 'Bills-based net (after expenses & mortality):'}</span><span className="font-mono font-bold">{rsSigned(pnl.billsNetProfit)}</span></div>
+            <div className="flex justify-between border-t border-amber-200 pt-1.5">
+              <span>{isUrdu ? 'فرق = نہ بکے اسٹاک کی مالیت میں تبدیلی:' : 'Difference = unsold-stock value change:'}</span>
+              <span className="font-mono font-black">{rsSigned(pnl.billsDifference)}</span>
+            </div>
+            <p className="text-amber-900">
+              {isUrdu
+                ? 'مال خریدا مگر نہ بکا تو بلز والا منافع کم دکھتا ہے؛ پرانے اسٹاک سے بکا تو زیادہ۔ اصل منافع اوپر والا ہے۔'
+                : 'Bought-but-unsold stock understates bills profit; selling old stock overstates it. The net profit above is the true figure.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: BALANCE SHEET (Phase D: advances classified correctly,
+          staff advances as asset, paisa-circle tie-in) */}
       {activeTab === 'balance_sheet' && (
         <div className="space-y-3 max-w-4xl mx-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-black text-slate-900">
+              {isUrdu ? 'بیلنس شیٹ (Balance Sheet)' : 'Balance Sheet'}
+              <span className="block text-[11px] font-normal text-slate-500">
+                {isUrdu ? `تاریخ: ${todayStr} — لائیو ریکارڈ سے` : `As of ${todayStr} — from live records`}
+              </span>
+            </h3>
+            <PrintCsvButtons
+              isUrdu={isUrdu}
+              onCsv={() =>
+                downloadCsv(
+                  `Balance_Sheet_${todayStr}.csv`,
+                  ['Section', 'Line', 'Amount (PKR)'],
+                  [
+                    ['Assets', 'Cash in hand (1010)', bs.cashInHand],
+                    ['Assets', 'Bank (1020)', bs.bankBalance],
+                    ['Assets', 'Wallets (1030+1040)', bs.walletsBalance],
+                    ['Assets', 'Customer udhaar', bs.receivables],
+                    ['Assets', 'Supplier advances', bs.supplierAdvances],
+                    ['Assets', 'Staff advances', bs.staffAdvances],
+                    ['Assets', `Bird stock ${bs.stockKg} kg`, bs.stockValue],
+                    ['Assets', 'TOTAL ASSETS', bs.totalAssets],
+                    ['Liabilities', 'Supplier payables', bs.supplierPayables],
+                    ['Liabilities', 'Customer advances', bs.customerAdvances],
+                    ['Liabilities', 'Staff payable', bs.staffPayable],
+                    ['Liabilities', 'TOTAL LIABILITIES', bs.totalLiabilities],
+                    ['Equity', 'Owner capital (3010)', bs.ownerCapital],
+                    ['Equity', 'Retained earnings (balancing figure)', bs.retainedEarnings],
+                    ['Equity', 'TOTAL LIABILITIES + EQUITY', bs.totalLiabilitiesEquity],
+                  ]
+                )
+              }
+            />
+          </div>
           {accounts.length === 0 && (
             <div className="p-4 text-center text-xs text-slate-500 bg-white rounded-2xl border border-slate-200 shadow-sm">
               {isUrdu
@@ -951,83 +1495,203 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             </div>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Assets */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-            <h4 className="text-sm font-bold text-slate-900 border-b pb-2 text-emerald-800">
-              {isUrdu ? 'اثاثہ جات (Assets)' : 'Assets'}
-            </h4>
-            <div className="space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span>Cash in Hand (نقد گلہ) · 1010</span>
-                <span className="font-mono font-bold">Rs {bsCash.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Bank Accounts (بینک بیلنس) · 1020</span>
-                <span className="font-mono font-bold">Rs {bsBank.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Wallets (جاز کیش / ایزی پیسہ) · 1030+1040</span>
-                <span className="font-mono font-bold">Rs {bsWallets.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Customer Udhaar (ادھار بقایا)</span>
-                <span className="font-mono font-bold">Rs {bsUdhaar.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>
-                  Farm Bird Stock (مرغ اسٹاک)
-                  <span className="block text-[10px] text-slate-400 font-normal">
-                    {liveStockKg.toLocaleString()} kg BR-LIVE
-                    {bsStockAvgCostPerKg > 0
-                      ? ` @ Rs ${Math.round(bsStockAvgCostPerKg * 40).toLocaleString()}/40kg (avg purchase cost)`
-                      : ' — no purchase cost on record, valued at 0'}
+            {/* Assets */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <h4 className="text-sm font-bold border-b pb-2 text-emerald-800">
+                {isUrdu ? 'اثاثہ جات (Assets)' : 'Assets'}
+              </h4>
+              <div className="space-y-2 text-xs">
+                <div className="flex justify-between"><span>{isUrdu ? 'نقد گلہ' : 'Cash in Hand'} · 1010</span><span className="font-mono font-bold">{rsSigned(bs.cashInHand)}</span></div>
+                <div className="flex justify-between"><span>{isUrdu ? 'بینک بیلنس' : 'Bank'} · 1020</span><span className="font-mono font-bold">{rsSigned(bs.bankBalance)}</span></div>
+                <div className="flex justify-between"><span>{isUrdu ? 'جاز کیش / ایزی پیسہ' : 'Wallets'} · 1030+1040</span><span className="font-mono font-bold">{rsSigned(bs.walletsBalance)}</span></div>
+                {bs.otherBankBalance !== 0 && (
+                  <div className="flex justify-between"><span>{isUrdu ? 'دیگر بینک کھاتے' : 'Other bank accounts'} · 112x</span><span className="font-mono font-bold">{rsSigned(bs.otherBankBalance)}</span></div>
+                )}
+                <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کا ادھار بقایا' : 'Customer Udhaar'}</span><span className="font-mono font-bold">{rs(bs.receivables)}</span></div>
+                <div className="flex justify-between"><span>{isUrdu ? 'منڈی والوں کو پیشگی' : 'Advances to Suppliers'}</span><span className="font-mono font-bold">{rs(bs.supplierAdvances)}</span></div>
+                <div className="flex justify-between">
+                  <span>{isUrdu ? 'ملازمین کو پیشگی' : 'Advances to Staff'}
+                    {!employees && <span className="block text-[10px] text-slate-400 font-normal">employee data not loaded</span>}
                   </span>
-                </span>
-                <span className="font-mono font-bold">Rs {bsStockValue.toLocaleString()}</span>
+                  <span className="font-mono font-bold">{rs(bs.staffAdvances)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>
+                    {isUrdu ? 'مرغ اسٹاک' : 'Farm Bird Stock'}
+                    <span className="block text-[10px] text-slate-400 font-normal">
+                      {bs.stockKg.toLocaleString()} kg BR-LIVE
+                      {bs.stockRatePerKg > 0
+                        ? ` @ ${rs(Math.round(bs.stockRatePerKg * 40))}/40kg (${isUrdu ? 'خریداری لاگت' : 'purchase cost'})`
+                        : ` — ${isUrdu ? 'خریداری ریٹ ریکارڈ نہیں، مالیت 0' : 'no purchase cost on record, valued at 0'}`}
+                      <span className="block">{isUrdu ? 'سافٹ ویئر ریکارڈ کے مطابق' : 'Per software record'}</span>
+                      {Math.abs(bs.stockDifferenceKg) > 0.05 && (
+                        <span className="block text-amber-700 font-bold">
+                          {isUrdu
+                            ? `دستاویزی اسٹاک ${bs.stockDerivedKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} کلو — فرق ${bs.stockDifferenceKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} کلو (غیر درج ابتدائی اسٹاک؟)`
+                            : `Derived stock ${bs.stockDerivedKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg — difference ${bs.stockDifferenceKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg (unrecorded opening stock?)`}
+                        </span>
+                      )}
+                      <span className="block">
+                        {isUrdu ? 'کھاتہ 1060 بیلنس' : 'COA 1060 balance'}: {rsSigned(bs.coaInventoryBalance)}
+                        {bs.coaInventoryBalance !== bs.stockValue && (isUrdu ? ' (خریداری پر 1060 ڈیبٹ نہیں ہوتا — ٹرائل بیلنس جانچ دیکھیں)' : ' (purchases never debit 1060 — see trial-balance checks)')}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="font-mono font-bold">{rsSigned(bs.stockValue)}</span>
+                </div>
+                <div className="flex justify-between pt-2 border-t font-bold text-emerald-900 text-sm">
+                  <span>{isUrdu ? 'کل اثاثے:' : 'Total Assets:'}</span>
+                  <span className="font-mono">{rsSigned(bs.totalAssets)}</span>
+                </div>
               </div>
-              <div className="flex justify-between pt-2 border-t font-bold text-emerald-900 text-sm">
-                <span>Total Assets:</span>
-                <span className="font-mono">Rs {bsTotalAssets.toLocaleString()}</span>
+            </div>
+
+            {/* Liabilities & Equity */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <h4 className="text-sm font-bold border-b pb-2 text-rose-800">
+                {isUrdu ? 'واجبات و سرمایہ (Liabilities & Equity)' : 'Liabilities & Equity'}
+              </h4>
+              <div className="space-y-2 text-xs">
+                <div className="flex justify-between"><span>{isUrdu ? 'سپلائرز کے واجبات' : 'Supplier Payables'}</span><span className="font-mono font-bold">{rs(bs.supplierPayables)}</span></div>
+                <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کی پیشگی جمع' : 'Customer Advances'}</span><span className="font-mono font-bold">{rs(bs.customerAdvances)}</span></div>
+                {bs.staffPayable > 0 && (
+                  <div className="flex justify-between"><span>{isUrdu ? 'ملازمین کو دینا' : 'Payable to Staff'}</span><span className="font-mono font-bold">{rs(bs.staffPayable)}</span></div>
+                )}
+                <div className="flex justify-between pt-1 border-t font-bold text-rose-900">
+                  <span>{isUrdu ? 'کل واجبات:' : 'Total Liabilities:'}</span>
+                  <span className="font-mono">{rs(bs.totalLiabilities)}</span>
+                </div>
+                <div className="flex justify-between pt-2"><span>{isUrdu ? 'مالک کا سرمایہ' : 'Owner Capital'} · 3010</span><span className="font-mono font-bold">{rsSigned(bs.ownerCapital)}</span></div>
+                <div className="flex justify-between">
+                  <span>
+                    {isUrdu ? 'محفوظ منافع (بیلنسنگ رقم)' : 'Retained Earnings (balancing figure)'}
+                    <span className="block text-[10px] text-slate-400 font-normal">
+                      {isUrdu
+                        ? 'یہ ناپی ہوئی رقم نہیں — اثاثے − واجبات − سرمایہ۔ اس میں اصل منافع کے ساتھ ابتدائی بیلنس اور یک طرفہ اندراجات کا فرق بھی شامل ہے؛ تفصیل ٹرائل بیلنس کی جانچ میں ہے۔'
+                        : 'Not a measured amount — assets − liabilities − capital. It absorbs retained profit plus opening/one-sided gaps; see the trial-balance checks.'}
+                    </span>
+                    <button
+                      onClick={() => setActiveTab('trial_balance')}
+                      className="no-print text-[11px] font-bold text-emerald-700 hover:text-emerald-900 underline"
+                    >
+                      {isUrdu ? 'ٹرائل بیلنس جانچ دیکھیں ←' : 'See trial-balance checks →'}
+                    </button>
+                  </span>
+                  <span className="font-mono font-bold">{rsSigned(bs.retainedEarnings)}</span>
+                </div>
+                <div className="flex justify-between pt-2 border-t font-bold text-slate-900 text-sm">
+                  <span>{isUrdu ? 'کل واجبات + سرمایہ:' : 'Total Liabilities + Equity:'}</span>
+                  <span className="font-mono">{rsSigned(bs.totalLiabilitiesEquity)}</span>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Liabilities & Equity */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-            <h4 className="text-sm font-bold text-slate-900 border-b pb-2 text-rose-800">
-              {isUrdu ? 'واجبات و سرمایہ (Liabilities & Equity)' : 'Liabilities & Equity'}
-            </h4>
-            <div className="space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span>Supplier Payables (سپلائرز کے واجبات)</span>
-                <span className="font-mono font-bold">Rs {bsPayables.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>
-                  Advances to Staff (ملازمین پیشگی)
-                  {!employees && (
-                    <span className="block text-[10px] text-slate-400 font-normal">employee data not loaded</span>
-                  )}
-                </span>
-                <span className="font-mono font-bold">Rs {bsAdvances.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Owner Capital (مالک کا سرمایہ) · 3010</span>
-                <span className="font-mono font-bold">Rs {bsOwnerCapital.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>
-                  Retained Earnings (محفوظ منافع)
-                  <span className="block text-[10px] text-slate-400 font-normal">balancing figure — not a measured amount</span>
-                </span>
-                <span className="font-mono font-bold">Rs {bsRetainedEarnings.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between pt-2 border-t font-bold text-slate-900 text-sm">
-                <span>Total Liabilities & Equity:</span>
-                <span className="font-mono">Rs {bsTotalLiabEquity.toLocaleString()}</span>
-              </div>
+          {/* Equation + paisa-circle tie-in */}
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm text-xs space-y-2">
+            <div className={`flex flex-wrap justify-between gap-2 rounded-xl px-3 py-2 font-black ${bs.equationDifference === 0 ? 'bg-emerald-50 text-emerald-950' : 'bg-rose-50 text-rose-950'}`}>
+              <span>{isUrdu ? 'اثاثے = واجبات + سرمایہ' : 'Assets = Liabilities + Equity'}</span>
+              <span className="font-mono">{rsSigned(bs.totalAssets)} = {rsSigned(bs.totalLiabilitiesEquity)}{bs.equationDifference !== 0 && ` (فرق ${rsSigned(bs.equationDifference)})`}</span>
+            </div>
+            <div className="flex justify-between"><span>{isUrdu ? 'کل پیسا جو چکر میں ہے (ڈیش بورڈ پیسہ چکر، اسٹاک سمیت):' : 'Paisa circle total (dashboard, incl. stock):'}</span><span className="font-mono font-bold">{rsSigned(bs.paisaCircleTotal)}</span></div>
+            <div className="flex justify-between"><span>{isUrdu ? 'منفی: اسٹاک مالیت:' : 'Less: stock value:'}</span><span className="font-mono">- {rsSigned(bs.stockValue)}</span></div>
+            <div className="flex justify-between"><span>{isUrdu ? 'جمع: ملازمین پیشگی (خالص) و دیگر بینک:' : 'Add: staff advances (net) & other bank:'}</span><span className="font-mono">{rsSigned(bs.staffAdvances - bs.staffPayable + bs.otherBankBalance)}</span></div>
+            <div className="flex justify-between border-t pt-2 font-black text-slate-900">
+              <span>{isUrdu ? 'خالص ورکنگ کیپیٹل (اسٹاک کے بغیر چکر کا پیسا):' : 'Net working capital (circle money excl. stock):'}</span>
+              <span className="font-mono">{rsSigned(bs.netWorkingCapital)}</span>
+            </div>
+            <div className="flex justify-between text-slate-600">
+              <span>{isUrdu ? 'جانچ: ورکنگ کیپیٹل + اسٹاک = اثاثے − واجبات:' : 'Check: working capital + stock = assets − liabilities:'}</span>
+              <span className="font-mono font-bold">
+                {rsSigned(bs.netWorkingCapital + bs.stockValue)} = {rsSigned(bs.assetsMinusLiabilities)}
+                {bs.netWorkingCapital + bs.stockValue === bs.assetsMinusLiabilities ? ' ✓' : ' ✗'}
+              </span>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB: CASH FLOW SUMMARY (Phase D) */}
+      {activeTab === 'cashflow' && (
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4 max-w-3xl mx-auto">
+          <div className="border-b pb-3 text-center space-y-2">
+            <h3 className="text-lg font-black text-slate-900">
+              {isUrdu ? 'کیش فلو خلاصہ (Cash Flow Summary)' : 'Cash Flow Summary'}
+            </h3>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <PeriodSelector value={cashPeriod} onChange={setCashPeriod} language={language} />
+              <PrintCsvButtons
+                isUrdu={isUrdu}
+                onCsv={() =>
+                  downloadCsv(
+                    `Cash_Flow_${cashRange.startDate}_${cashRange.endDate}.csv`,
+                    ['Line', 'Amount (PKR)'],
+                    [
+                      ['Collections (receipt vouchers)', cashFlow.collectionsReceipts],
+                      ['Collections at sale', cashFlow.collectionsAtSale],
+                      ['Total inflows', cashFlow.totalInflows],
+                      ['Supplier paid at purchase', -cashFlow.supplierPaidAtPurchase],
+                      ['Supplier paid (vouchers)', -cashFlow.supplierPaidVouchers],
+                      ['Employee payments', -cashFlow.employeePayments],
+                      ...cashFlow.expenseHeads.map((h) => [h.nameEn, -h.amount] as (string | number)[]),
+                      ['Operating net', cashFlow.operatingNet],
+                      ['Journal cash movements (net)', cashFlow.journalCashNet],
+                      ['Net cash movement', cashFlow.netCashMovement],
+                      ['Cash/bank book movement', cashFlow.bookMovement],
+                      ['Opening cash+bank+wallets', cashFlow.openingBalance],
+                      ['Closing cash+bank+wallets', cashFlow.closingBalance],
+                    ]
+                  )
+                }
+              />
+            </div>
+            <span className="block text-xs text-slate-500 font-mono">{cashRange.startDate} → {cashRange.endDate}</span>
+          </div>
+
+          <div className="text-xs space-y-1 divide-y divide-slate-100">
+            <div className="font-black text-emerald-900 pt-1">{isUrdu ? 'آمدن (وصولیاں)' : 'Inflows (collections)'}</div>
+            <div className="flex justify-between py-1.5"><span>{isUrdu ? 'گاہکوں سے وصولی واؤچرز:' : 'Customer receipt vouchers:'}</span><span className="font-mono font-bold text-emerald-700">{rs(cashFlow.collectionsReceipts)}</span></div>
+            <div className="flex justify-between py-1.5"><span>{isUrdu ? 'فروخت پر موقع وصولی (نقد+بینک):' : 'Received at sale (cash+bank):'}</span><span className="font-mono font-bold text-emerald-700">{rs(cashFlow.collectionsAtSale)}</span></div>
+            <div className="flex justify-between py-2 font-bold bg-emerald-50 px-2 rounded-lg"><span>{isUrdu ? 'کل آمدن:' : 'Total inflows:'}</span><span className="font-mono text-emerald-800">{rs(cashFlow.totalInflows)}</span></div>
+
+            <div className="font-black text-rose-900 pt-2">{isUrdu ? 'اخراجات و ادائیگیاں' : 'Outflows'}</div>
+            <div className="flex justify-between py-1.5"><span>{isUrdu ? 'خریداری پر سپلائر کو ادائیگی:' : 'Supplier paid at purchase:'}</span><span className="font-mono">- {rs(cashFlow.supplierPaidAtPurchase)}</span></div>
+            <div className="flex justify-between py-1.5"><span>{isUrdu ? 'سپلائر ادائیگی واؤچرز:' : 'Supplier payment vouchers:'}</span><span className="font-mono">- {rs(cashFlow.supplierPaidVouchers)}</span></div>
+            {cashFlow.employeePayments > 0 && (
+              <div className="flex justify-between py-1.5"><span>{isUrdu ? 'ملازمین کو ادائیگی:' : 'Employee payments:'}</span><span className="font-mono">- {rs(cashFlow.employeePayments)}</span></div>
+            )}
+            {cashFlow.expenseHeads.map((h) => (
+              <div key={h.category} className="flex justify-between py-1.5 text-slate-600">
+                <span>{isUrdu ? h.nameUr : h.nameEn}</span>
+                <span className="font-mono">- {rs(h.amount)}</span>
+              </div>
+            ))}
+            <div className="flex justify-between py-2 font-bold bg-rose-50 px-2 rounded-lg"><span>{isUrdu ? 'کل اخراجات و ادائیگیاں:' : 'Total outflows:'}</span><span className="font-mono text-rose-800">- {rs(cashFlow.totalOutflows)}</span></div>
+
+            <div className="flex justify-between py-2 font-bold"><span>{isUrdu ? 'آپریٹنگ نیٹ (آمدن − اخراجات):' : 'Operating net:'}</span><span className="font-mono">{rsSigned(cashFlow.operatingNet)}</span></div>
+            <div className="flex justify-between py-2"><span>{isUrdu ? 'جرنل اینٹریوں سے کیش حرکت (نیٹ):' : 'Journal cash movements (net):'}</span><span className="font-mono">{rsSigned(cashFlow.journalCashNet)}</span></div>
+            <div className="flex justify-between py-3 text-base font-black bg-emerald-50 px-3 rounded-xl border border-emerald-200 text-emerald-950">
+              <span>{isUrdu ? 'نیٹ کیش حرکت:' : 'Net cash movement:'}</span>
+              <span className="font-mono">{rsSigned(cashFlow.netCashMovement)}</span>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+            <div className="flex justify-between"><span>{isUrdu ? 'مدت کے آغاز پر نقد+بینک+والٹ:' : 'Opening cash+bank+wallets:'}</span><span className="font-mono font-bold">{rsSigned(cashFlow.openingBalance)}</span></div>
+            <div className="flex justify-between"><span>{isUrdu ? 'مدت کے اختتام پر:' : 'Closing:'}</span><span className="font-mono font-bold">{rsSigned(cashFlow.closingBalance)}</span></div>
+            <div className="flex justify-between border-t pt-1.5">
+              <span>{isUrdu ? 'کیش/بینک بک حرکت سے ملان:' : 'Tie to cash/bank book movement:'}</span>
+              <span className={`font-mono font-black ${cashFlow.tieDifference === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                {rsSigned(cashFlow.bookMovement)} {cashFlow.tieDifference === 0 ? '✓' : `✗ (فرق ${rsSigned(cashFlow.tieDifference)})`}
+              </span>
+            </div>
+            {(cashFlow.adjustmentCollections > 0 || cashFlow.adjustmentSupplierPayments > 0 || cashFlow.adjustmentExpenses > 0) && (
+              <p className="text-amber-800">
+                {isUrdu
+                  ? `نوٹ: ایڈجسٹمنٹ موڈ کی دستاویزات میں کیش نہیں چلتا، اس لیے شامل نہیں — وصولیاں ${rs(cashFlow.adjustmentCollections)}، سپلائر ادائیگیاں ${rs(cashFlow.adjustmentSupplierPayments)}، اخراجات ${rs(cashFlow.adjustmentExpenses)}۔ یہ یک طرفہ اندراجات ٹرائل بیلنس کے فرق کی ایک وجہ ہیں۔`
+                  : `Note: 'adjustment'-mode documents move no cash and are excluded — collections ${rs(cashFlow.adjustmentCollections)}, supplier payments ${rs(cashFlow.adjustmentSupplierPayments)}, expenses ${rs(cashFlow.adjustmentExpenses)}. These one-sided postings are one cause of the trial-balance difference.`}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -1137,6 +1801,17 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     </option>
                   ))}
                 </select>
+                {jvParty && jvPartyEffect && (
+                  <p className={`mt-1.5 text-[11px] font-bold ${jvPartyEffect.applies ? 'text-emerald-700' : 'text-amber-700'}`}>
+                    {jvPartyEffect.applies
+                      ? (isUrdu
+                          ? `یہ اینٹری ${jvParty.urduName || jvParty.name} کا کھاتہ بیلنس ${jvPartyEffect.balanceDelta >= 0 ? 'بڑھائے گی' : 'کم کرے گی'} (${rsSigned(jvPartyEffect.balanceDelta)})`
+                          : `This entry will move ${jvParty.name}'s khata balance by ${rsSigned(jvPartyEffect.balanceDelta)}`)
+                      : (isUrdu
+                          ? `⚠ منتخب کھاتے پارٹی کی قسم سے نہیں ملتے — ${jvParty.urduName || jvParty.name} کا کھاتہ بیلنس نہیں بدلے گا۔ گاہک کے لیے 1050 اور سپلائر کے لیے 2010 استعمال کریں۔`
+                          : `⚠ Accounts don't match the party type — ${jvParty.name}'s khata will not move. Use 1050 for customers, 2010 for suppliers.`)}
+                  </p>
+                )}
               </div>
 
               {/* Description */}
@@ -1180,6 +1855,20 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </div>
               </div>
 
+              {!jvValidation.ok && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-bold text-[11px] space-y-0.5">
+                  {jvValidation.errors.includes('same_account') && (
+                    <p>{isUrdu ? '⚠ بنام اور بہ جمع کھاتہ ایک ہی نہیں ہو سکتا — دو مختلف کھاتے منتخب کریں۔' : '⚠ Debit and credit account cannot be the same — pick two different accounts.'}</p>
+                  )}
+                  {jvValidation.errors.includes('amount_not_positive') && (
+                    <p>{isUrdu ? '⚠ رقم صفر سے زیادہ درج کریں۔' : '⚠ Enter an amount greater than zero.'}</p>
+                  )}
+                  {jvValidation.errors.includes('missing_account') && (
+                    <p>{isUrdu ? '⚠ دونوں کھاتے منتخب کریں۔' : '⚠ Select both accounts.'}</p>
+                  )}
+                </div>
+              )}
+
               <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -1190,7 +1879,12 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md"
+                  disabled={!jvValidation.ok}
+                  className={`px-5 py-2 font-bold rounded-xl shadow-md ${
+                    jvValidation.ok
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  }`}
                 >
                   {isUrdu ? 'روزنامچہ میں درج کریں' : 'Post Journal Entry'}
                 </button>
