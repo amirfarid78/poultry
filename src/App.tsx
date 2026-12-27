@@ -1175,7 +1175,12 @@ function AppShell() {
         accounts,
       };
     });
-    void persist('insert', 'receipts', receipt);
+    // partyName rides along for the sync-problems panel only (the DB row
+    // mapper ignores it); ReceiptVoucher itself carries no party name.
+    void persist('insert', 'receipts', {
+      ...receipt,
+      partyName: stateRef.current.parties.find((p) => p.id === receipt.partyId)?.name,
+    });
     for (const a of touched) void persist('upsert', 'chart_of_accounts', a);
   };
 
@@ -1309,7 +1314,11 @@ function AppShell() {
       const party = s.parties.find((p) => p.id === entry.partyId);
       if (party) {
         const ob = Math.round((patch.debit || 0) - (patch.credit || 0));
-        const updated = { ...party, openingBalance: ob };
+        // `party` is the PRE-edit row: rowParty sends current_balance, so
+        // shift it by the same delta the opening edit shifts the chain —
+        // otherwise the update writes the stale pre-edit balance back.
+        const delta = ob - Math.round((entry.debit || 0) - (entry.credit || 0));
+        const updated = { ...party, openingBalance: ob, currentBalance: party.currentBalance + delta };
         persistIfUuid('update', 'parties', updated);
       }
     } else {
@@ -1786,7 +1795,9 @@ function AppShell() {
         dayClosing,
       };
     });
-    if (isUuid(entryId)) void persist('delete', 'journal_entries', { id: entryId });
+    // partyId rides along so the reconciler shields the party balance
+    // while the delete is still queued (see pendingByTable in remote.ts).
+    if (isUuid(entryId)) void persist('delete', 'journal_entries', { id: entryId, partyId: target.partyId });
     for (const a of touched) void persist('upsert', 'chart_of_accounts', a);
   };
 

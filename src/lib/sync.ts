@@ -62,6 +62,76 @@ import {
   type OutboxEntry,
 } from './offline';
 
+/** One stuck outbox entry, described for the sync-problems panel. */
+export interface SyncProblem {
+  /** Outbox entry id (queue id, not the document id). */
+  id: string;
+  /** Document label: invoice/receipt/purchase/voucher number, else table. */
+  label: string;
+  partyName: string | null;
+  amount: number | null;
+  table: string;
+  op: string;
+  attempts: number;
+  createdAt: string;
+  lastError: string | null;
+  /** Quarantined after MAX_SYNC_ATTEMPTS failures (manual retry only). */
+  dead: boolean;
+}
+
+const strField = (v: unknown): string | null =>
+  typeof v === 'string' && v ? v : null;
+
+const numField = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+/**
+ * Describe one outbox entry for display: which document is stuck, whose
+ * it is, how much, and why it failed. Pure. The error used to live only
+ * in a tooltip (invisible on mobile), so a stuck invoice insert could
+ * sit unnoticed while its party balance looked wrong (27 Dec 2026).
+ */
+export function describeOutboxEntry(e: OutboxEntry): SyncProblem {
+  const p = e.payload as Record<string, unknown>;
+  // journal_entries payloads wrap the entry: { entry } (delete: { id, partyId }).
+  const entry =
+    p.entry && typeof p.entry === 'object'
+      ? (p.entry as Record<string, unknown>)
+      : null;
+  const label =
+    strField(p.invoiceNumber) ??
+    strField(p.receiptNumber) ??
+    strField(p.purchaseNumber) ??
+    strField(entry?.entryNumber) ??
+    e.table;
+  const partyName =
+    strField(p.customerName) ??
+    strField(p.supplierName) ??
+    strField(p.partyName) ??
+    strField(entry?.partyName);
+  const amount =
+    numField(p.totalAmount) ?? numField(p.amount) ?? numField(entry?.amount);
+  return {
+    id: e.id,
+    label,
+    partyName,
+    amount,
+    table: e.table,
+    op: e.op,
+    attempts: e.attempts,
+    createdAt: e.created_at,
+    lastError: e.last_error,
+    dead: !!e.dead,
+  };
+}
+
+/** Entries worth surfacing: quarantined, retried, or carrying an error. */
+function collectProblems(all: OutboxEntry[]): SyncProblem[] {
+  return all
+    .filter((e) => e.dead || e.attempts > 0 || e.last_error)
+    .map(describeOutboxEntry);
+}
+
 export interface SyncStatus {
   isOnline: boolean;
   isSyncing: boolean;
@@ -70,6 +140,8 @@ export interface SyncStatus {
   deadCount: number;
   /** First quarantined entry's error, for the failure UI. */
   deadError: string | null;
+  /** Stuck entries (dead / retried / errored) for the problems panel. */
+  problems: SyncProblem[];
   lastSyncAt: string | null;
   lastError: string | null;
 }
@@ -342,6 +414,7 @@ export function startSyncEngine(db: SupabaseClient): SyncEngine {
     pendingCount: 0,
     deadCount: 0,
     deadError: null,
+    problems: [],
     lastSyncAt: null,
     lastError: null,
   };
@@ -365,14 +438,22 @@ export function startSyncEngine(db: SupabaseClient): SyncEngine {
 
   const refreshPending = async () => {
     try {
-      const [pendingCount, dead] = await Promise.all([
-        getPendingCount(),
-        peekDeadEntries(),
-      ]);
+      const all = await peekOutbox(true);
+      const dead = all.filter((e) => e.dead);
+      const problems = collectProblems(all);
       setState({
-        pendingCount,
+        pendingCount: all.length - dead.length,
         deadCount: dead.length,
         deadError: dead.length > 0 ? dead[0].last_error : null,
+        problems,
+        // Seed lastError from the stored failure so a fresh page load
+        // shows WHY an entry is stuck, not just a pending count. Only
+        // seed when nothing fresher is showing: syncNow owns clearing
+        // it after a run, and noteSyncProblem errors (no outbox entry)
+        // must not be wiped by the 30s tick.
+        ...(problems.length > 0 && !state.lastError
+          ? { lastError: problems[0].lastError }
+          : {}),
       });
     } catch {
       /* IndexedDB unavailable; leave counts as-is */
@@ -450,14 +531,16 @@ export function startSyncEngine(db: SupabaseClient): SyncEngine {
           // continue with the rest of the queue
         }
       }
-      const [pendingCount, dead] = await Promise.all([
+      const [pendingCount, dead, all] = await Promise.all([
         getPendingCount().catch(() => state.pendingCount),
         peekDeadEntries().catch(() => [] as OutboxEntry[]),
+        peekOutbox(true).catch(() => null),
       ]);
       setState({
         pendingCount,
         deadCount: dead.length,
         deadError: dead.length > 0 ? dead[0].last_error : state.deadError,
+        ...(all ? { problems: collectProblems(all) } : {}),
         lastSyncAt: new Date().toISOString(),
         lastError,
       });

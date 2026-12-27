@@ -23,6 +23,7 @@ const DEGRADED_STATUS: SyncStatus = {
   pendingCount: 0,
   deadCount: 0,
   deadError: null,
+  problems: [],
   lastSyncAt: null,
   lastError: 'Sync engine failed to start — data stays on this device',
 };

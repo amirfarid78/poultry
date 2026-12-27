@@ -8,7 +8,7 @@ import type { OutboxEntry, OutboxOp } from './offline';
 import { enqueueWrite, peekOutbox, saveSnapshot, isUuid, outboxEntityId } from './offline';
 import { getSyncEngine, noteSyncProblem } from './sync';
 import type { OutboxTable } from './db';
-import { todayPKT } from '../utils/calculations';
+import { todayPKT, derivePartyBalance } from '../utils/calculations';
 
 // Re-exported for existing importers (App.tsx).
 export { isUuid };
@@ -107,17 +107,44 @@ interface PendingOps {
  * And party ids with a pending cascade delete (party_deletes): until the
  * RPC lands, the server still holds the party and every document linked to
  * it, so the merge must drop all of those rows — not just the party row.
+ *
+ * Balance-affecting writes (invoice/receipt/purchase inserts, ledger
+ * edits, journal entries, voids) also shield their PARTY row and are
+ * collected in balancePartyIds: the server's parties.current_balance does
+ * not include the unpushed write, so taking the server party row would
+ * clobber the local balance while the local doc + optimistic ledger row
+ * survive (proven 27 Dec 2026: stuck INV-2767 insert, Raja Imran khata
+ * chain 47,600 but party row overwritten with the stale server 5,000).
+ * Shielded parties additionally get their balance re-derived from the
+ * merged ledger in reconcileState, which heals a row already clobbered
+ * before this shield existed.
  */
 function pendingByTable(pending: OutboxEntry[]): {
   byTable: Record<string, PendingOps>;
   voidRefIds: Set<string>;
   cascadePartyIds: Set<string>;
+  balancePartyIds: Set<string>;
+  deletedDocRefIds: Set<string>;
 } {
   const byTable: Record<string, PendingOps> = {};
   const voidRefIds = new Set<string>();
   const cascadePartyIds = new Set<string>();
+  const balancePartyIds = new Set<string>();
+  // Docs with a pending hard delete (journal entries delete for real;
+  // invoice/receipt/purchase included defensively): their server ledger
+  // rows are stale and must not resurrect — otherwise the balance
+  // re-derivation below would re-add a deleted JV's amount.
+  const deletedDocRefIds = new Set<string>();
   const ops = (key: string): PendingOps =>
     (byTable[key] ??= { pending: new Set<string>(), deleted: new Set<string>() });
+  // The unpushed write owns the party balance until the server applies
+  // it: keep the local party row, and mark it for ledger re-derivation.
+  const shieldParty = (partyId: unknown) => {
+    if (typeof partyId === 'string' && partyId) {
+      ops('parties').pending.add(partyId);
+      balancePartyIds.add(partyId);
+    }
+  };
   for (const e of pending) {
     const id = outboxEntityId(e);
     if (!id) continue;
@@ -127,8 +154,7 @@ function pendingByTable(pending: OutboxEntry[]): {
       if (key) ops(key).pending.add(id);
       // The void owns the party balance until the server applies it.
       const p = e.payload as Record<string, unknown>;
-      const partyId = typeof p.partyId === 'string' && p.partyId ? p.partyId : null;
-      if (partyId) ops('parties').pending.add(partyId);
+      shieldParty(p.partyId);
       continue;
     }
     if (e.table === 'party_deletes') {
@@ -141,10 +167,29 @@ function pendingByTable(pending: OutboxEntry[]): {
     }
     const key = TABLE_STATE_KEY[e.table];
     if (!key) continue;
-    if (e.op === 'delete') ops(key).deleted.add(id);
-    else ops(key).pending.add(id);
+    if (e.op === 'delete') {
+      ops(key).deleted.add(id);
+      if (
+        e.table === 'journal_entries' ||
+        e.table === 'invoices' ||
+        e.table === 'receipts' ||
+        e.table === 'purchases'
+      ) {
+        deletedDocRefIds.add(id);
+      }
+    } else ops(key).pending.add(id);
+    // Balance-affecting tables shield their party too (see header note).
+    const p = e.payload as Record<string, unknown>;
+    if (e.table === 'invoices') shieldParty(p.customerId);
+    else if (e.table === 'receipts') shieldParty(p.partyId);
+    else if (e.table === 'purchases') shieldParty(p.supplierId);
+    else if (e.table === 'ledger_edits') shieldParty(p.partyId);
+    else if (e.table === 'journal_entries') {
+      const entry = p.entry as Record<string, unknown> | undefined;
+      shieldParty(entry?.partyId ?? p.partyId);
+    }
   }
-  return { byTable, voidRefIds, cascadePartyIds };
+  return { byTable, voidRefIds, cascadePartyIds, balancePartyIds, deletedDocRefIds };
 }
 
 /**
@@ -168,7 +213,8 @@ export function reconcileState(
   remote: Partial<AppState>,
   pending: OutboxEntry[]
 ): AppState {
-  const { byTable, voidRefIds, cascadePartyIds } = pendingByTable(pending);
+  const { byTable, voidRefIds, cascadePartyIds, balancePartyIds, deletedDocRefIds } =
+    pendingByTable(pending);
   const EMPTY: PendingOps = { pending: new Set<string>(), deleted: new Set<string>() };
   const merge = <T,>(
     local: T[],
@@ -274,6 +320,10 @@ export function reconcileState(
     const out: typeof prev.ledgerEntries = [];
     for (const s of remote.ledgerEntries) {
       if (s.refId && voidRefIds.has(s.refId)) continue;
+      // Pending hard delete (e.g. journal entry): server ledger rows for
+      // the deleted doc are stale — dropping them keeps the khata and
+      // the re-derived party balance at the post-delete figures.
+      if (s.refId && deletedDocRefIds.has(s.refId)) continue;
       // The party's ledger rows die with it (ON DELETE CASCADE) once the
       // RPC lands; until then the server rows are stale.
       if (cascadePartyIds.has(s.partyId)) continue;
@@ -288,10 +338,33 @@ export function reconcileState(
       (e) =>
         !serverIds.has(e.id) &&
         !p.deleted.has(e.id) &&
+        !(e.refId && deletedDocRefIds.has(e.refId)) &&
         (!(e.refId && serverDocIds.has(e.refId)) ||
           (e.refId != null && voidRefIds.has(e.refId)))
     );
     next.ledgerEntries = [...out, ...kept];
+  }
+
+  // Self-heal shielded parties: a party with a pending balance-affecting
+  // write keeps its local row above, but that row may ALREADY have been
+  // clobbered by an earlier refresh (before the shield existed, or on a
+  // device where the local row was never updated). The merged ledger —
+  // server rows plus the surviving optimistic rows — is the truth the
+  // khata shows, so re-derive currentBalance from it. ONLY shielded
+  // parties: for everyone else the server row stays authoritative.
+  // Guard: fetchLedgerEntries caps at 5000 rows (newest first), so a
+  // full-cap result may be truncated and derivation would understate
+  // the balance — shield only, no derivation, in that case.
+  if (
+    balancePartyIds.size > 0 &&
+    remote.ledgerEntries &&
+    remote.ledgerEntries.length < 5000
+  ) {
+    next.parties = next.parties.map((p) =>
+      balancePartyIds.has(p.id)
+        ? { ...p, currentBalance: derivePartyBalance(p, next.ledgerEntries) }
+        : p
+    );
   }
   return next;
 }

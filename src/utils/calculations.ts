@@ -154,6 +154,40 @@ export function isVoidReversalRow(e: { detail?: string; detailUrdu?: string }): 
   );
 }
 
+/**
+ * Derive a party's current balance from its ledger chain:
+ *   openingBalance + Σ(debit − credit) over the party's live rows.
+ * Void rows and VOID-reversal rows are excluded (the pair nets to zero;
+ * counting the reversal while skipping the original double-counts — see
+ * isVoidReversalRow), and refType 'opening' rows are excluded because
+ * openingBalance already carries them (counting both double-counts the
+ * opening). Pure; used by the reconciler to self-heal a party balance
+ * clobbered by a stale server row while a balance-affecting write is
+ * still stuck in the outbox (Raja Imran, 27 Dec 2026: khata chain
+ * 47,600 vs party row 5,000). Callers must only derive when the ledger
+ * is known complete (not truncated by the fetch cap).
+ */
+export function derivePartyBalance(
+  party: { id: string; openingBalance: number },
+  entries: readonly {
+    partyId: string;
+    debit: number;
+    credit: number;
+    isVoid?: boolean;
+    refType?: string;
+    detail?: string;
+    detailUrdu?: string;
+  }[]
+): number {
+  let bal = party.openingBalance || 0;
+  for (const e of entries) {
+    if (e.partyId !== party.id) continue;
+    if (e.isVoid || isVoidReversalRow(e) || e.refType === 'opening') continue;
+    bal += (e.debit || 0) - (e.credit || 0);
+  }
+  return Math.round(bal);
+}
+
 export interface AgingBuckets {
   current: number; // 0-7 days old
   days8to15: number;

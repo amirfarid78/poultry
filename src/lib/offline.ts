@@ -69,6 +69,13 @@ export function outboxEntityId(entry: OutboxEntry): string | null {
       return strOrNull(p.entryId) ?? strOrNull(p.id);
     case 'party_deletes':
       return strOrNull(p.partyId) ?? strOrNull(p.id);
+    case 'journal_entries': {
+      // Inserts wrap the entry ({ entry }); deletes carry { id, partyId }.
+      // Without the nested fallback a pending JV was invisible to the
+      // reconciler (no doc shield, no party shield).
+      const entry = p.entry as Record<string, unknown> | undefined;
+      return strOrNull(p.id) ?? strOrNull(entry?.id);
+    }
     default:
       return strOrNull(p.id);
   }
