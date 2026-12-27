@@ -235,7 +235,7 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
 
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-right">
           <span className="text-[11px] font-bold text-amber-800 block">
-            {isUrdu ? 'سپلائر کو واجب الادا رقم (Payable):' : 'Total Payable to Supplier:'}
+            {isUrdu ? 'سپلائر کو دینا ہے (Payable):' : 'Total Payable to Supplier:'}
           </span>
           <span className="text-xl font-black text-amber-950 font-mono">
             Rs {selectedSupplier?.currentBalance.toLocaleString()}
@@ -295,7 +295,7 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                 <th className="p-3 border-b">{isUrdu ? 'رسید / بل #' : 'Ref #'}</th>
                 <th className="p-3 border-b text-right text-rose-700">{isUrdu ? 'خریداری مال (Debit)' : 'Purchase (Debit)'}</th>
                 <th className="p-3 border-b text-right text-emerald-700">{isUrdu ? 'ادائیگی رقم (Credit)' : 'Paid (Credit)'}</th>
-                <th className="p-3 border-b text-right">{isUrdu ? 'بقایا واجب الادا' : 'Running Balance'}</th>
+                <th className="p-3 border-b text-right">{isUrdu ? 'بقایا (دینا ہے)' : 'Running Balance (Payable)'}</th>
                 {showActions && (
                   <th className="p-3 border-b text-center no-print">{isUrdu ? 'ترمیم / حذف' : 'Edit / Delete'}</th>
                 )}

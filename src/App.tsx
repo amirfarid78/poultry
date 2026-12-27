@@ -448,8 +448,8 @@ function AppShell() {
           partyId: party.id,
           partyType: party.partyType,
           entryDate: party.createdAt ? party.createdAt.split('T')[0] : todayPKT(),
-          detail: `Opening Balance (${party.openingBalance > 0 ? 'Receivable' : 'Advance with Us'})`,
-          detailUrdu: `ابتدائی سابقہ بیلنس (${party.openingBalance > 0 ? 'واجب الوصول بقایا' : 'پیشگی جمع رقم'})`,
+          detail: `Opening Balance (${party.partyType === 'supplier' ? (party.openingBalance > 0 ? 'Payable' : 'Receivable') : (party.openingBalance > 0 ? 'Receivable' : 'Payable')})`,
+          detailUrdu: `ابتدائی سابقہ بیلنس (${party.partyType === 'supplier' ? (party.openingBalance > 0 ? 'بقایا دینا ہے' : 'لینا ہے') : (party.openingBalance > 0 ? 'بقایا لینا ہے' : 'دینا ہے')})`,
           folioNo: 'OP-01',
           debit: party.openingBalance > 0 ? party.openingBalance : 0,
           credit: party.openingBalance < 0 ? Math.abs(party.openingBalance) : 0,
@@ -505,8 +505,8 @@ function AppShell() {
             ...o,
             debit: ob > 0 ? ob : 0,
             credit: ob < 0 ? Math.abs(ob) : 0,
-            detail: `Opening Balance (${ob > 0 ? 'Receivable' : ob < 0 ? 'Advance with Us' : 'Nil'})`,
-            detailUrdu: `ابتدائی سابقہ بیلنس (${ob > 0 ? 'واجب الوصول بقایا' : ob < 0 ? 'پیشگی جمع رقم' : 'صفر'})`,
+            detail: `Opening Balance (${ob === 0 ? 'Nil' : mergedParty.partyType === 'supplier' ? (ob > 0 ? 'Payable' : 'Receivable') : (ob > 0 ? 'Receivable' : 'Payable')})`,
+            detailUrdu: `ابتدائی سابقہ بیلنس (${ob === 0 ? 'صفر' : mergedParty.partyType === 'supplier' ? (ob > 0 ? 'بقایا دینا ہے' : 'لینا ہے') : (ob > 0 ? 'بقایا لینا ہے' : 'دینا ہے')})`,
           };
           ledgerEntries = shifted;
         } else if (mergedParty.openingBalance !== 0) {
@@ -518,8 +518,8 @@ function AppShell() {
               partyId: mergedParty.id,
               partyType: mergedParty.partyType,
               entryDate: (mergedParty.createdAt || new Date().toISOString()).split('T')[0],
-              detail: `Opening Balance (${ob > 0 ? 'Receivable' : 'Advance with Us'})`,
-              detailUrdu: `ابتدائی سابقہ بیلنس (${ob > 0 ? 'واجب الوصول بقایا' : 'پیشگی جمع رقم'})`,
+              detail: `Opening Balance (${mergedParty.partyType === 'supplier' ? (ob > 0 ? 'Payable' : 'Receivable') : (ob > 0 ? 'Receivable' : 'Payable')})`,
+              detailUrdu: `ابتدائی سابقہ بیلنس (${mergedParty.partyType === 'supplier' ? (ob > 0 ? 'بقایا دینا ہے' : 'لینا ہے') : (ob > 0 ? 'بقایا لینا ہے' : 'دینا ہے')})`,
               folioNo: 'OP-01',
               debit: ob > 0 ? ob : 0,
               credit: ob < 0 ? Math.abs(ob) : 0,
@@ -1647,7 +1647,7 @@ function AppShell() {
     if ((emp.advanceBalance || 0) !== 0) {
       alert(
         s.language === 'ur'
-          ? `”${emp.urduName || emp.name}“ کے ذمے پیشگی رقم بقایا ہے (Rs ${(emp.advanceBalance || 0).toLocaleString()})۔ پہلے اسے کلیئر کریں۔`
+          ? `”${emp.urduName || emp.name}“ کے ذمے ادھار رقم بقایا ہے (Rs ${(emp.advanceBalance || 0).toLocaleString()})۔ پہلے اسے کلیئر کریں۔`
           : `"${emp.name}" still has an outstanding advance of Rs ${(emp.advanceBalance || 0).toLocaleString()}. Clear it first.`
       );
       return;

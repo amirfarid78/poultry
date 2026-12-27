@@ -263,13 +263,13 @@ export function formatPKR(val: number, includeSymbol = true, lang: 'en' | 'ur' =
   
   if (lang === 'ur') {
     if (includeSymbol) {
-      return isNeg ? `${formatted}- روپے (پیشگی)` : `${formatted} روپے`;
+      return isNeg ? `${formatted}- روپے (دینا ہے)` : `${formatted} روپے`;
     }
     return isNeg ? `${formatted}-` : formatted;
   }
   
   if (includeSymbol) {
-    return isNeg ? `-Rs ${formatted} (Adv)` : `Rs ${formatted}`;
+    return isNeg ? `-Rs ${formatted} (Payable)` : `Rs ${formatted}`;
   }
   return isNeg ? `-${formatted}` : formatted;
 }
@@ -305,8 +305,8 @@ export function generateInvoiceWhatsAppUrl(data: {
   const birdTotal = data.total - charges.reduce((s, c) => s + c.amount, 0) + discountAmount;
   
   const balanceNote = data.newBalance < 0 
-    ? `بقایا / پیشگی (Advance with Us): Rs ${Math.abs(data.newBalance).toLocaleString()} (Credit)`
-    : `بقایا واجب الادا (Net Balance Payable): Rs ${data.newBalance.toLocaleString()}`;
+    ? `آپ کو دینا ہے (Payable to You): Rs ${Math.abs(data.newBalance).toLocaleString()}`
+    : `بقایا لینا ہے (Net Receivable): Rs ${data.newBalance.toLocaleString()}`;
 
   const message = [
     `*${bizName}*`,
@@ -344,6 +344,7 @@ export function generateLedgerWhatsAppUrl(data: {
   partyName: string;
   asOfDate: string;
   currentBalance: number;
+  partyType?: 'customer' | 'supplier';
   totalDebit: number;
   totalCredit: number;
   businessName?: string;
@@ -352,9 +353,13 @@ export function generateLedgerWhatsAppUrl(data: {
   const normPhone = normalizePakistanPhone(data.phone);
   const bizName = data.businessName || 'نواز پولٹری (Nawaz Poultry)';
   
-  const balText = data.currentBalance < 0
-    ? `آپ کی پیشگی جمع رقم (Advance Balance): Rs ${Math.abs(data.currentBalance).toLocaleString()}`
-    : `آپ کے ذمے کل بقایا (Total Balance Due): Rs ${data.currentBalance.toLocaleString()}`;
+  const balText = data.partyType === 'supplier'
+    ? data.currentBalance < 0
+      ? `آپ سے لینا ہے (Receivable from You): Rs ${Math.abs(data.currentBalance).toLocaleString()}`
+      : `آپ کو دینا ہے (Payable to You): Rs ${data.currentBalance.toLocaleString()}`
+    : data.currentBalance < 0
+      ? `آپ کو دینا ہے (Payable to You): Rs ${Math.abs(data.currentBalance).toLocaleString()}`
+      : `آپ کے ذمے کل بقایا لینا ہے (Total Receivable): Rs ${data.currentBalance.toLocaleString()}`;
 
   const message = [
     `*${bizName} - کھاتہ اسٹیٹمنٹ*`,
@@ -806,10 +811,10 @@ export function getPurchaseSalePeriodRange(
  *     نقد کیش (COA 1010)
  *   + بینک + والٹ (COA 1020 + 1030 JazzCash + 1040 Easypaisa)
  *   + دکانداروں کے پاس ادھار (Σ positive customer balances)
- *   + منڈی والوں کو پیشگی (Σ |negative supplier balances|)
+ *   + منڈی والوں سے لینا ہے (Σ |negative supplier balances|)
  *   + اسٹاک کی مالیت (BR-LIVE kg × cost rate)
  *   − منڈی والوں کو دینا ہے (Σ positive supplier balances)
- *   − گاہکوں کی پیشگی (Σ |negative customer balances|)
+ *   − گاہکوں کو دینا ہے (Σ |negative customer balances|)
  *
  * Derivations deliberately match the existing dashboard KPIs so the
  * section never disagrees with them: cash/bank/wallets are the same

@@ -669,8 +669,8 @@ export const POSView: React.FC<POSViewProps> = ({
     const cust = parties.find((p) => p.id === inv.customerId);
     const totRec = (inv.receivedCash || 0) + (inv.receivedAC || 0);
     const balanceNote = inv.newBalance < 0 
-      ? `پیشگی جمع (Advance with Us): Rs ${Math.abs(inv.newBalance).toLocaleString()}`
-      : `بقایا واجب الادا (Net Balance Payable): Rs ${inv.newBalance.toLocaleString()}`;
+      ? `آپ کو دینا ہے (Payable to You): Rs ${Math.abs(inv.newBalance).toLocaleString()}`
+      : `بقایا لینا ہے (Net Receivable): Rs ${inv.newBalance.toLocaleString()}`;
     const invCharges = (inv.charges ?? []).filter((c) => (c.amount || 0) > 0);
     const discountAmount = inv.discountAmount || 0;
     // Gross bird value: total is already net of discount, so add it back.
@@ -1610,7 +1610,7 @@ export const POSView: React.FC<POSViewProps> = ({
                   {calc.newBalance < 0 && (
                     <div className="flex items-center gap-1 text-[11px] text-emerald-400 font-bold mt-0.5">
                       <CheckCircle className="w-3.5 h-3.5" />
-                      <span>{isUrdu ? 'گاہک کی پیشگی جمع رقم (Advance with Us)' : 'Customer Credit / Advance'}</span>
+                      <span>{isUrdu ? 'گاہک کو دینا ہے (Payable to Customer)' : 'Payable to Customer'}</span>
                     </div>
                   )}
                 </div>
@@ -1623,7 +1623,7 @@ export const POSView: React.FC<POSViewProps> = ({
                       : `Rs ${calc.newBalance.toLocaleString()}`}
                   </div>
                   <span className="text-[10px] text-slate-400">
-                    {calc.newBalance < 0 ? 'ADVANCE (پیشگی)' : 'RECEIVABLE (واجب الادا)'}
+                    {calc.newBalance < 0 ? 'PAYABLE (دینا ہے)' : 'RECEIVABLE (لینا ہے)'}
                   </span>
                 </div>
               </div>
@@ -1974,7 +1974,7 @@ export const POSView: React.FC<POSViewProps> = ({
                       : 'bg-slate-100 border-slate-400 text-slate-900'
                   }`}>
                     <div className="text-[10px] font-bold uppercase">
-                      {printModalInvoice.newBalance < 0 ? 'ADVANCE CREDIT (پیشگی جمع)' : 'NET BALANCE PAYABLE (نیا بقایا)'}
+                      {printModalInvoice.newBalance < 0 ? 'PAYABLE TO CUSTOMER (دینا ہے)' : 'NET RECEIVABLE (نیا بقایا لینا ہے)'}
                     </div>
                     <div className="text-base font-black font-mono">
                       {printModalInvoice.newBalance < 0 
@@ -2109,7 +2109,7 @@ export const POSView: React.FC<POSViewProps> = ({
                       <div className={`flex justify-between p-2 rounded font-bold ${
                         printModalInvoice.newBalance < 0 ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200 text-slate-900'
                       }`}>
-                        <span>{printModalInvoice.newBalance < 0 ? 'ADVANCE CREDIT:' : 'NET BALANCE PAYABLE:'}</span>
+                        <span>{printModalInvoice.newBalance < 0 ? 'PAYABLE TO CUSTOMER:' : 'NET RECEIVABLE:'}</span>
                         <span className="font-mono">
                           {printModalInvoice.newBalance < 0 
                             ? `-Rs ${Math.abs(printModalInvoice.newBalance).toLocaleString()}` 

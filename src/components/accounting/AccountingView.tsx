@@ -1027,9 +1027,9 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="space-y-1.5">
               <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کا ابتدائی ادھار' : 'Customer opening udhaar'}</span><span className="font-mono font-bold">{rs(opening.customerOpeningReceivables)}</span></div>
-              <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کی ابتدائی پیشگی' : 'Customer opening advances'}</span><span className="font-mono font-bold">{rs(opening.customerOpeningAdvances)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کو ابتدائی دینا ہے' : 'Customer opening payable'}</span><span className="font-mono font-bold">{rs(opening.customerOpeningAdvances)}</span></div>
               <div className="flex justify-between"><span>{isUrdu ? 'سپلائرز کا ابتدائی دینا' : 'Supplier opening payables'}</span><span className="font-mono font-bold">{rs(opening.supplierOpeningPayables)}</span></div>
-              <div className="flex justify-between"><span>{isUrdu ? 'سپلائرز کو ابتدائی پیشگی' : 'Supplier opening advances'}</span><span className="font-mono font-bold">{rs(opening.supplierOpeningAdvances)}</span></div>
+              <div className="flex justify-between"><span>{isUrdu ? 'سپلائرز سے ابتدائی لینا ہے' : 'Supplier opening receivable'}</span><span className="font-mono font-bold">{rs(opening.supplierOpeningAdvances)}</span></div>
               <div className="flex justify-between"><span>{isUrdu ? 'اسٹاک (سافٹ ویئر ریکارڈ کے مطابق)' : 'Stock (per software record)'}</span><span className="font-mono font-bold">{opening.stockKg.toLocaleString()} kg · {rs(opening.stockValue)}</span></div>
               {Math.abs(opening.stockDifferenceKg) > 0.05 && (
                 <div className="flex justify-between text-amber-800 font-bold">
@@ -1471,12 +1471,12 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                     ['Assets', 'Bank (1020)', bs.bankBalance],
                     ['Assets', 'Wallets (1030+1040)', bs.walletsBalance],
                     ['Assets', 'Customer udhaar', bs.receivables],
-                    ['Assets', 'Supplier advances', bs.supplierAdvances],
-                    ['Assets', 'Staff advances', bs.staffAdvances],
+                    ['Assets', 'Receivable from suppliers', bs.supplierAdvances],
+                    ['Assets', 'Staff loans receivable', bs.staffAdvances],
                     ['Assets', `Bird stock ${bs.stockKg} kg`, bs.stockValue],
                     ['Assets', 'TOTAL ASSETS', bs.totalAssets],
                     ['Liabilities', 'Supplier payables', bs.supplierPayables],
-                    ['Liabilities', 'Customer advances', bs.customerAdvances],
+                    ['Liabilities', 'Payable to customers', bs.customerAdvances],
                     ['Liabilities', 'Staff payable', bs.staffPayable],
                     ['Liabilities', 'TOTAL LIABILITIES', bs.totalLiabilities],
                     ['Equity', 'Owner capital (3010)', bs.ownerCapital],
@@ -1508,9 +1508,9 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                   <div className="flex justify-between"><span>{isUrdu ? 'دیگر بینک کھاتے' : 'Other bank accounts'} · 112x</span><span className="font-mono font-bold">{rsSigned(bs.otherBankBalance)}</span></div>
                 )}
                 <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کا ادھار بقایا' : 'Customer Udhaar'}</span><span className="font-mono font-bold">{rs(bs.receivables)}</span></div>
-                <div className="flex justify-between"><span>{isUrdu ? 'منڈی والوں کو پیشگی' : 'Advances to Suppliers'}</span><span className="font-mono font-bold">{rs(bs.supplierAdvances)}</span></div>
+                <div className="flex justify-between"><span>{isUrdu ? 'منڈی والوں سے لینا ہے' : 'Receivable from Suppliers'}</span><span className="font-mono font-bold">{rs(bs.supplierAdvances)}</span></div>
                 <div className="flex justify-between">
-                  <span>{isUrdu ? 'ملازمین کو پیشگی' : 'Advances to Staff'}
+                  <span>{isUrdu ? 'ملازمین سے لینا ہے (قرض)' : 'Staff Loans Receivable'}
                     {!employees && <span className="block text-[10px] text-slate-400 font-normal">employee data not loaded</span>}
                   </span>
                   <span className="font-mono font-bold">{rs(bs.staffAdvances)}</span>
@@ -1553,7 +1553,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               </h4>
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between"><span>{isUrdu ? 'سپلائرز کے واجبات' : 'Supplier Payables'}</span><span className="font-mono font-bold">{rs(bs.supplierPayables)}</span></div>
-                <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کی پیشگی جمع' : 'Customer Advances'}</span><span className="font-mono font-bold">{rs(bs.customerAdvances)}</span></div>
+                <div className="flex justify-between"><span>{isUrdu ? 'گاہکوں کو دینا ہے' : 'Payable to Customers'}</span><span className="font-mono font-bold">{rs(bs.customerAdvances)}</span></div>
                 {bs.staffPayable > 0 && (
                   <div className="flex justify-between"><span>{isUrdu ? 'ملازمین کو دینا' : 'Payable to Staff'}</span><span className="font-mono font-bold">{rs(bs.staffPayable)}</span></div>
                 )}
@@ -1595,7 +1595,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             </div>
             <div className="flex justify-between"><span>{isUrdu ? 'کل پیسا جو چکر میں ہے (ڈیش بورڈ پیسہ چکر، اسٹاک سمیت):' : 'Paisa circle total (dashboard, incl. stock):'}</span><span className="font-mono font-bold">{rsSigned(bs.paisaCircleTotal)}</span></div>
             <div className="flex justify-between"><span>{isUrdu ? 'منفی: اسٹاک مالیت:' : 'Less: stock value:'}</span><span className="font-mono">- {rsSigned(bs.stockValue)}</span></div>
-            <div className="flex justify-between"><span>{isUrdu ? 'جمع: ملازمین پیشگی (خالص) و دیگر بینک:' : 'Add: staff advances (net) & other bank:'}</span><span className="font-mono">{rsSigned(bs.staffAdvances - bs.staffPayable + bs.otherBankBalance)}</span></div>
+            <div className="flex justify-between"><span>{isUrdu ? 'جمع: ملازمین قرض (خالص) و دیگر بینک:' : 'Add: staff loans (net) & other bank:'}</span><span className="font-mono">{rsSigned(bs.staffAdvances - bs.staffPayable + bs.otherBankBalance)}</span></div>
             <div className="flex justify-between border-t pt-2 font-black text-slate-900">
               <span>{isUrdu ? 'خالص ورکنگ کیپیٹل (اسٹاک کے بغیر چکر کا پیسا):' : 'Net working capital (circle money excl. stock):'}</span>
               <span className="font-mono">{rsSigned(bs.netWorkingCapital)}</span>

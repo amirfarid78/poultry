@@ -170,7 +170,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           {/* Payment Mode */}
           <div>
             <label className="block font-bold text-slate-700 mb-1">
-              {isUrdu ? 'ادائیگی کا ذریعہ:' : 'Payment Mode:'}
+              {isUrdu ? 'وصولی کا ذریعہ:' : 'Collection Mode:'}
             </label>
             <div className="grid grid-cols-3 gap-2">
               {(['cash', 'bank_transfer', 'jazzcash'] as PaymentMode[]).map((mode) => (

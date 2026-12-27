@@ -285,7 +285,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                       balanceType === 'advance' ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'
                     }`}
                   >
-                    {isUrdu ? 'پیشگی جمع ہے (Advance)' : 'Advance (-)'}
+                    {isUrdu ? 'دینا ہے (Payable)' : 'Payable (-)'}
                   </button>
                 </div>
               </div>
@@ -306,8 +306,8 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                     ? 'تبدیلی پورے کھاتے کے بقایوں میں خودکار ایڈجسٹ ہوگی۔'
                     : 'Changing this auto-adjusts the whole khata chain by the difference.')
                   : (isUrdu
-                    ? 'اگر گاہک نے پہلے سے ادھار دینا ہے تو "بقایا لینا ہے" رکھیں، اگر ایڈوانس پیسے جمع ہیں تو "پیشگی جمع ہے" رکھیں۔'
-                    : 'Positive if customer owes money, negative advance if party deposited funds.')}
+                    ? 'اگر گاہک نے ادھار دینا ہے تو "بقایا لینا ہے" رکھیں، اگر گاہک کے پیسے ہمارے پاس جمع ہیں (ہم نے دینے ہیں) تو "دینا ہے" رکھیں۔'
+                    : 'Positive if customer owes us (receivable), negative if we owe the customer (payable).')}
               </p>
             </div>
           }

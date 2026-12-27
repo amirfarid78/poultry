@@ -178,7 +178,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
             <span>{isUrdu ? 'روزانہ آرڈر شیٹ و بکنگ' : 'Daily Order Sheet & Booking'}</span>
           </h2>
           <p className="text-xs text-slate-500">
-            {isUrdu ? 'مارکیٹ سے پیشگی آرڈر بکنگ، گاڑی و ڈرائیور الاٹمنٹ' : 'Advance orders, vehicle & driver allocation, 1-click invoice conversion.'}
+            {isUrdu ? 'مارکیٹ سے پہلے آرڈر بکنگ، گاڑی و ڈرائیور الاٹمنٹ' : 'Pre-booked orders, vehicle & driver allocation, 1-click invoice conversion.'}
           </p>
         </div>
         <div className="flex items-center gap-2">

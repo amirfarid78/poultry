@@ -59,8 +59,8 @@ export const TestSuiteView: React.FC<{ language: 'en' | 'ur' }> = ({ language })
             </h3>
             <p className="text-xs opacity-80">
               {isUrdu 
-                ? 'تمام ریاضیاتی مساواتیں، پیشگی رقم کی منفی علامات، اور فون نمبر نارملائزیشن درست ہیں۔'
-                : 'Formulas, Advance negative balances, and Pakistani phone normalization match specification.'}
+                ? 'تمام ریاضیاتی مساواتیں، دینا ہے (payable) رقم کی منفی علامات، اور فون نمبر نارملائزیشن درست ہیں۔'
+                : 'Formulas, payable negative balances, and Pakistani phone normalization match specification.'}
             </p>
           </div>
         </div>
@@ -125,7 +125,7 @@ export const TestSuiteView: React.FC<{ language: 'en' | 'ur' }> = ({ language })
             <strong>Row 2:</strong> Prev Bal = 4,400. Total = 12,000 × 80 ÷ 40 = 24,000. Wasool = 20,000. Balance = 4,400 + 24,000 - 20,000 = <strong>8,400</strong>.
           </div>
           <div className="p-2.5 rounded-lg bg-slate-800/80 border border-slate-700">
-            <strong>Row 3 (Advance):</strong> Prev Bal = 8,400. Wasool = 20,000. New Balance = 8,400 - 20,000 = <strong>-11,600 (Advance)</strong>.
+            <strong>Row 3 (Payable / دینا ہے):</strong> Prev Bal = 8,400. Wasooli = 20,000. New Balance = 8,400 - 20,000 = <strong>-11,600 (Payable)</strong>.
           </div>
           <div className="p-2.5 rounded-lg bg-slate-800/80 border border-slate-700">
             <strong>Handwritten Sheet:</strong> A(prev)=4,000. Rate=13,200, Kg=60 &rarr; Total=19,800. Wasool(C)=9,000, AC(B)=8,000. Bal = 4,000 + 19,800 - 9,000 - 8,000 = <strong>6,800</strong>.

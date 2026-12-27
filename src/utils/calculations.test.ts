@@ -1,4 +1,4 @@
-import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle } from './calculations';
+import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl } from './calculations';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
 import { reconcileState } from '../lib/remote';
 import { describeOutboxEntry } from '../lib/sync';
@@ -72,7 +72,7 @@ export function runAcceptanceTests() {
     });
   }
 
-  // Test 3: Payment only 20000 -> Balance -11600 (Advance)
+  // Test 3: Payment only 20000 -> Balance -11600 (Payable / دینا ہے)
   {
     const step3 = calculateInvoice({
       mandiRate: 0,
@@ -85,9 +85,9 @@ export function runAcceptanceTests() {
 
     const passed = step3.totalAmount === 0 && step3.newBalance === -11600 && step3.isAdvance;
     results.push({
-      testName: 'Row 3 Acceptance Test: Payment-only 20000 -> Advance -11600',
+      testName: 'Row 3 Acceptance Test: Payment-only 20000 -> Payable -11600',
       passed,
-      details: `Expected Bal -11600 (Advance) -> Got Bal ${step3.newBalance} (isAdvance=${step3.isAdvance})`
+      details: `Expected Bal -11600 (Payable) -> Got Bal ${step3.newBalance} (isAdvance=${step3.isAdvance})`
     });
   }
 
@@ -1002,7 +1002,7 @@ export function runAcceptanceTests() {
       pc.total === 275000 &&
       pc.payableSupplierCount === 1 && pc.supplierCount === 2;
     results.push({
-      testName: 'Paisa Circle advances both sides: +supplier advance 20,000, -customer advance 30,000, total 275,000',
+      testName: 'Paisa Circle payable/receivable both sides: +supplier receivable 20,000, -customer payable 30,000, total 275,000',
       passed,
       details: `Expected bankAndWallets 65000, total 275000 -> Got bankAndWallets ${pc.bankAndWallets}, custAdv ${pc.customerAdvances}, suppAdv ${pc.supplierAdvances}, total ${pc.total}`
     });
@@ -1678,7 +1678,7 @@ export function runAcceptanceTests() {
       bs.paisaCircleTotal === 67000 && bs.netWorkingCapital === 57000 &&
       bs.netWorkingCapital + bs.stockValue === bs.assetsMinusLiabilities;
     results.push({
-      testName: 'Phase D balance sheet: advances both sides, staff advance asset, A=L+E 110,000, paisa 67,000 / NWC 57,000 tie',
+      testName: 'Phase D balance sheet: payable/receivable both sides, staff loan asset, A=L+E 110,000, paisa 67,000 / NWC 57,000 tie',
       passed,
       details: `Expected A 110000 L 38000 RE 52000 -> Got A ${bs.totalAssets} L ${bs.totalLiabilities} RE ${bs.retainedEarnings} paisa ${bs.paisaCircleTotal} nwc ${bs.netWorkingCapital}`,
     });
@@ -1802,6 +1802,51 @@ export function runAcceptanceTests() {
     });
   }
 
+
+  // Test 63: TERMINOLOGY — پیشگی/Advance khatam; customer negative =
+  // دینا ہے (Payable), customer positive = لینا ہے (Receivable);
+  // supplier directions ultay. WhatsApp notes + formatPKR assert.
+  {
+    const dec = (u: string) => decodeURIComponent(u.split('text=')[1] || '');
+    const invNeg = dec(generateInvoiceWhatsAppUrl({
+      phone: '03001234567', invoiceNumber: 'INV-1', date: '2026-12-27',
+      customerName: 'Test', kilo: 100, saleRate: 14000, total: 35000,
+      receivedCash: 50000, receivedAC: 0, previousBalance: 0, newBalance: -15000,
+    } as any));
+    const invPos = dec(generateInvoiceWhatsAppUrl({
+      phone: '03001234567', invoiceNumber: 'INV-2', date: '2026-12-27',
+      customerName: 'Test', kilo: 100, saleRate: 14000, total: 35000,
+      receivedCash: 0, receivedAC: 0, previousBalance: 0, newBalance: 35000,
+    } as any));
+    const ledCustNeg = dec(generateLedgerWhatsAppUrl({
+      phone: '03001234567', partyName: 'Test', asOfDate: '2026-12-27',
+      currentBalance: -37600, totalDebit: 100000, totalCredit: 137600,
+    }));
+    const ledSuppNeg = dec(generateLedgerWhatsAppUrl({
+      phone: '03001234567', partyName: 'Mandi', asOfDate: '2026-12-27',
+      currentBalance: -20000, partyType: 'supplier', totalDebit: 0, totalCredit: 20000,
+    }));
+    const ledSuppPos = dec(generateLedgerWhatsAppUrl({
+      phone: '03001234567', partyName: 'Mandi', asOfDate: '2026-12-27',
+      currentBalance: 80000, partyType: 'supplier', totalDebit: 0, totalCredit: 80000,
+    }));
+    const passed =
+      invNeg.includes('آپ کو دینا ہے (Payable to You)') &&
+      invPos.includes('بقایا لینا ہے (Net Receivable)') &&
+      ledCustNeg.includes('آپ کو دینا ہے (Payable to You)') &&
+      ledSuppNeg.includes('آپ سے لینا ہے (Receivable from You)') &&
+      ledSuppPos.includes('آپ کو دینا ہے (Payable to You)') &&
+      formatPKR(-37600, true, 'ur').includes('(دینا ہے)') &&
+      formatPKR(-37600, true, 'en').includes('(Payable)') &&
+      ![invNeg, invPos, ledCustNeg, ledSuppNeg, ledSuppPos].some(
+        (s) => s.includes('پیشگی') || /advance/i.test(s)
+      );
+    results.push({
+      testName: 'Terminology: no پیشگی/Advance; دینا ہے (Payable) / لینا ہے (Receivable) customer+supplier WhatsApp + formatPKR',
+      passed,
+      details: `invNeg دینا ہے=${invNeg.includes('دینا ہے')}, invPos لینا ہے=${invPos.includes('لینا ہے')}, suppNeg لینا ہے=${ledSuppNeg.includes('لینا ہے')}, suppPos دینا ہے=${ledSuppPos.includes('دینا ہے')}`,
+    });
+  }
 
   return results;
 }

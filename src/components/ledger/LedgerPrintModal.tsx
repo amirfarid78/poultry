@@ -47,6 +47,7 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
       partyName: party.urduName || party.name,
       asOfDate: endDate,
       currentBalance: finalBalance,
+      partyType: isSupplier ? 'supplier' : 'customer',
       totalDebit,
       totalCredit,
       shareUrl,
@@ -57,10 +58,13 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
 
   const handleCopyWhatsAppText = () => {
     const bizName = `${biz.nameUr} (${biz.nameEn})`;
-    const balText =
-      finalBalance < 0
-        ? `پیشگی جمع رقم (Advance Balance with Us): Rs ${Math.abs(finalBalance).toLocaleString()}`
-        : `کل واجب الادا بقایا (Net Balance Due): Rs ${finalBalance.toLocaleString()}`;
+    const balText = isSupplier
+      ? finalBalance < 0
+        ? `آپ سے لینا ہے (Receivable from You): Rs ${Math.abs(finalBalance).toLocaleString()}`
+        : `آپ کو دینا ہے (Payable to You): Rs ${finalBalance.toLocaleString()}`
+      : finalBalance < 0
+        ? `آپ کو دینا ہے (Payable to You): Rs ${Math.abs(finalBalance).toLocaleString()}`
+        : `کل بقایا لینا ہے (Net Receivable): Rs ${finalBalance.toLocaleString()}`;
 
     const text = [
       `*${bizName} - کھاتہ اسٹیٹمنٹ*`,

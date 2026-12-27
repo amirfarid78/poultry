@@ -506,7 +506,7 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
                       <td className={`p-3 text-right font-mono font-bold ${
                         r.remainingBalance < 0 ? 'text-emerald-600' : 'text-amber-800'
                       }`}>
-                        Rs {Math.abs(r.remainingBalance).toLocaleString()} {r.remainingBalance < 0 ? 'پیشگی' : ''}
+                        Rs {Math.abs(r.remainingBalance).toLocaleString()} {r.remainingBalance < 0 ? 'دینا ہے' : ''}
                       </td>
                       <td className="p-3 font-medium text-slate-800 text-[11px]">
                         {r.collectedBy}

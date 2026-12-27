@@ -252,7 +252,7 @@ export interface AgingPartyRow {
   phone: string;
   whatsapp: string;
   partyType: 'customer' | 'supplier';
-  balance: number; // party.currentBalance (positive = بقایا, negative = پیشگی)
+  balance: number; // party.currentBalance (customer: + لینا ہے, − دینا ہے; supplier: + دینا ہے, − لینا ہے)
   buckets: AgingBuckets;
   bucketTotal: number;
   /** balance - bucketTotal: opening balance with no ledger row on this
@@ -1407,8 +1407,8 @@ export function computeAccountingChecks(input: AccountingChecksInput): Accountin
     titleEn: 'Receivables (1050) vs customer khata balances',
     coaBalance: coa('1050'),
     derivedBalance: Math.round(customers.reduce((s, p) => s + (p.currentBalance || 0), 0)),
-    detailUr: `ادھار بقایا ${rsFmt(posSum(customers))} − گاہکوں کی پیشگی ${rsFmt(negSum(customers))}`,
-    detailEn: `Udhaar ${rsFmt(posSum(customers))} − customer advances ${rsFmt(negSum(customers))}`,
+    detailUr: `ادھار لینا ہے ${rsFmt(posSum(customers))} − گاہکوں کو دینا ہے ${rsFmt(negSum(customers))}`,
+    detailEn: `Receivable ${rsFmt(posSum(customers))} − payable to customers ${rsFmt(negSum(customers))}`,
     causeUr:
       'گاہکوں کے ابتدائی بیلنس کھاتے میں ہیں مگر 1050 میں درج نہیں ہوئے، یا چارٹ میں بیلنس ہاتھ سے بدلا گیا، یا بغیر گاہک منسلک کیے 1050 کی جنرل اینٹری ڈالی گئی۔',
     causeEn:
@@ -1422,8 +1422,8 @@ export function computeAccountingChecks(input: AccountingChecksInput): Accountin
     titleEn: 'Supplier payables (2010) vs supplier khata balances',
     coaBalance: coa('2010'),
     derivedBalance: Math.round(suppliers.reduce((s, p) => s + (p.currentBalance || 0), 0)),
-    detailUr: `دینا ہے ${rsFmt(posSum(suppliers))} − منڈی والوں کو پیشگی ${rsFmt(negSum(suppliers))}`,
-    detailEn: `Payable ${rsFmt(posSum(suppliers))} − supplier advances ${rsFmt(negSum(suppliers))}`,
+    detailUr: `دینا ہے ${rsFmt(posSum(suppliers))} − منڈی والوں سے لینا ہے ${rsFmt(negSum(suppliers))}`,
+    detailEn: `Payable ${rsFmt(posSum(suppliers))} − receivable from suppliers ${rsFmt(negSum(suppliers))}`,
     causeUr:
       'سپلائرز کے ابتدائی بیلنس کھاتے میں ہیں مگر 2010 میں درج نہیں ہوئے، یا چارٹ میں بیلنس ہاتھ سے بدلا گیا، یا بغیر سپلائر منسلک کیے 2010 کی جنرل اینٹری ڈالی گئی۔',
     causeEn:

@@ -145,7 +145,7 @@ export const PublicInvoiceModal: React.FC<PublicInvoiceModalProps> = ({
             <div className={`flex justify-between p-2 rounded-lg font-black text-sm mt-1 ${
               invoice.newBalance < 0 ? 'bg-emerald-100 text-emerald-950' : 'bg-slate-100 text-slate-950'
             }`}>
-              <span>{invoice.newBalance < 0 ? 'ADVANCE (پیشگی):' : 'NET BALANCE (بقایا):'}</span>
+              <span>{invoice.newBalance < 0 ? 'PAYABLE TO YOU (آپ کو دینا ہے):' : 'NET RECEIVABLE (بقایا لینا ہے):'}</span>
               <span>{formatPKR(invoice.newBalance, true)}</span>
             </div>
           </div>

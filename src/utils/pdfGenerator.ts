@@ -254,7 +254,7 @@ export function generateInvoicePDF(invoice: Invoice, branding?: PdfBranding): js
   doc.setFontSize(9);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(isAdv ? 4 : 15, isAdv ? 120 : 23, isAdv ? 87 : 42);
-  doc.text(isAdv ? 'ADVANCE CREDIT (PESHGI):' : 'NET BALANCE PAYABLE:', 64, currentY + 3);
+  doc.text(isAdv ? 'PAYABLE TO CUSTOMER (DENA HAI):' : 'NET RECEIVABLE (LENA HAI):', 64, currentY + 3);
   const balFinal = isAdv 
     ? `-Rs ${Math.abs(invoice.newBalance).toLocaleString()}` 
     : `Rs ${invoice.newBalance.toLocaleString()}`;
@@ -322,9 +322,9 @@ export function generateLedgerPDF(
   doc.setTextColor(71, 85, 105);
   doc.text(`Phone: ${party.phone || '-'} | City: ${party.city || 'Lahore'}`, 18, y + 18);
 
-  const curBalStr = party.currentBalance < 0 
-    ? `-Rs ${Math.abs(party.currentBalance).toLocaleString()} (Advance)` 
-    : `Rs ${party.currentBalance.toLocaleString()}`;
+  const curBalStr = party.currentBalance < 0
+    ? `-Rs ${Math.abs(party.currentBalance).toLocaleString()} (${party.partyType === 'supplier' ? 'Receivable - Lena Hai' : 'Payable - Dena Hai'})`
+    : `Rs ${party.currentBalance.toLocaleString()} (${party.partyType === 'supplier' ? 'Payable - Dena Hai' : 'Receivable - Lena Hai'})`;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(party.currentBalance < 0 ? 5 : 190, party.currentBalance < 0 ? 150 : 24, party.currentBalance < 0 ? 105 : 93);

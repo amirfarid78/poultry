@@ -532,8 +532,8 @@ const AgingTab: React.FC<
                   {r.unagedDifference !== 0 && (
                     <span className="block text-[10px] text-amber-700">
                       {isUrdu
-                        ? `فرق ${rsSigned(r.unagedDifference)} (ابتدائی/پیشگی — ایجنگ میں نہیں)`
-                        : `diff ${rsSigned(r.unagedDifference)} (opening/advance — not aged)`}
+                        ? `فرق ${rsSigned(r.unagedDifference)} (ابتدائی/دینا ہے، لینا ہے — ایجنگ میں نہیں)`
+                        : `diff ${rsSigned(r.unagedDifference)} (opening/payable-receivable — not aged)`}
                     </span>
                   )}
                 </td>
@@ -547,7 +547,7 @@ const AgingTab: React.FC<
                 </td>
                 <td className={`${tdCls} font-bold`}>{num(r.bucketTotal)}</td>
                 <td className={`${tdCls} font-black ${r.balance < 0 ? 'text-sky-700' : 'text-slate-900'}`}>
-                  {r.balance < 0 ? `${num(Math.abs(r.balance))} ${isUrdu ? 'پیشگی' : 'Adv'}` : num(r.balance)}
+                  {r.balance < 0 ? `${num(Math.abs(r.balance))} ${r.partyType === 'customer' ? (isUrdu ? 'دینا ہے' : 'Payable') : (isUrdu ? 'لینا ہے' : 'Receivable')}` : num(r.balance)}
                 </td>
               </tr>
             ))}
@@ -628,8 +628,8 @@ const AgingTab: React.FC<
       )}
       <Note>
         {isUrdu
-          ? 'ایجنگ FIFO طریقے سے ہے: وصولی سب سے پرانے بل سے کٹتی ہے، باقی رقم بل کی عمر کے حساب سے خانوں میں جاتی ہے۔ جہاں کھاتہ بیلنس اور ایجنگ کل میں فرق ہو (ابتدائی بیلنس جس کا اندراج اس ڈیوائس پر نہیں، یا پیشگی رقم) وہ فرق نام کے نیچے الگ لکھا ہے۔'
-          : 'Aging is FIFO: payments clear the oldest bills first and the remainder is bucketed by bill age. Where khata balance and aging total differ (opening balance with no entry on this device, or an advance) the difference is shown under the name.'}
+          ? 'ایجنگ FIFO طریقے سے ہے: وصولی سب سے پرانے بل سے کٹتی ہے، باقی رقم بل کی عمر کے حساب سے خانوں میں جاتی ہے۔ جہاں کھاتہ بیلنس اور ایجنگ کل میں فرق ہو (ابتدائی بیلنس جس کا اندراج اس ڈیوائس پر نہیں، یا دینا ہے/لینا ہے والی رقم) وہ فرق نام کے نیچے الگ لکھا ہے۔'
+          : 'Aging is FIFO: payments clear the oldest bills first and the remainder is bucketed by bill age. Where khata balance and aging total differ (opening balance with no entry on this device, or a payable/receivable balance) the difference is shown under the name.'}
       </Note>
     </div>
   );
@@ -1218,11 +1218,15 @@ const TopTab: React.FC<TabProps & { today: string }> = (props) => {
       ),
     [props, range, today]
   );
-  const bucketLabel = (b: string) =>
+  const bucketLabel = (b: string, partyType: 'customer' | 'supplier') =>
     b === 'advance'
-      ? isUrdu
-        ? 'پیشگی'
-        : 'Advance'
+      ? partyType === 'customer'
+        ? isUrdu
+          ? 'دینا ہے'
+          : 'Payable'
+        : isUrdu
+          ? 'لینا ہے'
+          : 'Receivable'
       : b === 'none'
         ? '—'
         : `${b} ${isUrdu ? 'دن' : 'days'}`;
@@ -1351,7 +1355,7 @@ const TopTab: React.FC<TabProps & { today: string }> = (props) => {
                   </td>
                   <td className={tdCls}>{r.lastActivityDate ?? (isUrdu ? 'کوئی اندراج نہیں' : 'no entries')}</td>
                   <td className={tdCls}>{r.daysInactive ?? '—'}</td>
-                  <td className={tdCls}>{bucketLabel(r.agingBucket)}</td>
+                  <td className={tdCls}>{bucketLabel(r.agingBucket, r.partyType)}</td>
                 </tr>
               ))}
             </tbody>

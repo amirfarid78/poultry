@@ -228,7 +228,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     ...(paisaCircle.supplierAdvances > 0
       ? [{
           key: 'supplierAdvances',
-          label: isUrdu ? 'منڈی والوں کو پیشگی' : 'Advance paid to mandi (supplier advances)',
+          label: isUrdu ? 'منڈی والوں سے لینا ہے' : 'Receivable from mandi (suppliers owe us)',
           sub: isUrdu ? 'یہ رقم منڈی والوں کے پاس ہماری جمع ہے' : 'Our money sitting with the suppliers',
           amount: paisaCircle.supplierAdvances,
           tab: 'supplier',
@@ -258,7 +258,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     ...(paisaCircle.customerAdvances > 0
       ? [{
           key: 'customerAdvances',
-          label: isUrdu ? 'گاہکوں کی پیشگی' : 'Customer advances (owed back to shops)',
+          label: isUrdu ? 'گاہکوں کو دینا ہے' : 'Payable to customers (owed back to shops)',
           sub: isUrdu ? 'یہ رقم گاہکوں کی ہمارے پاس جمع ہے' : 'Shops\u2019 money held with us',
           amount: -paisaCircle.customerAdvances,
           tab: 'customer_ledger',
@@ -573,7 +573,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition">
           <div className="flex items-center justify-between text-slate-500 mb-2">
             <span className="text-xs font-bold uppercase tracking-wider">
-              {isUrdu ? 'گاہکوں کی پیشگی جمع رقم' : 'Customer Advances'}
+              {isUrdu ? 'گاہکوں کو دینا ہے' : 'Payable to Customers'}
             </span>
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700">
               <CheckCircle2 className="w-4 h-4" />
@@ -583,7 +583,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Rs {totalAdvances.toLocaleString()}
           </div>
           <div className="flex items-center justify-between text-xs text-slate-600 mt-2 pt-2 border-t border-slate-100">
-            <span className="text-emerald-700 font-semibold">{isUrdu ? 'سبز رنگ میں پیشگی' : 'Credit Balance'}</span>
+            <span className="text-emerald-700 font-semibold">{isUrdu ? 'سبز رنگ میں دینا ہے' : 'Payable Balance'}</span>
             <span className="text-xs text-slate-500">{isUrdu ? 'محفوظ ہے' : 'Secured'}</span>
           </div>
         </div>
@@ -1483,7 +1483,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             ? 'bg-emerald-100 text-emerald-800' 
                             : 'bg-amber-100 text-amber-800'
                         }`}>
-                          {c.currentBalance < 0 ? 'پیشگی (Advance)' : 'ادھار واجب الادا'}
+                          {c.currentBalance < 0 ? 'دینا ہے (Payable)' : 'لینا ہے (Receivable)'}
                         </span>
                       </td>
                     </tr>

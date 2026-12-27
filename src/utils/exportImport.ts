@@ -81,7 +81,7 @@ export function exportCustomersToCSV(appState: AppState): void {
     `"${(p.address || '').replace(/"/g, '""')}"`,
     p.openingBalance,
     p.currentBalance,
-    p.currentBalance < 0 ? 'Advance with Us' : p.currentBalance > 0 ? 'Receivable (Udhaar)' : 'Settled (Nill)',
+    p.currentBalance === 0 ? 'Settled (Nill)' : p.partyType === 'supplier' ? (p.currentBalance > 0 ? 'Payable (Dena Hai)' : 'Receivable (Lena Hai)') : (p.currentBalance > 0 ? 'Receivable (Lena Hai)' : 'Payable (Dena Hai)'),
     p.creditLimit,
     p.defaultKilo
   ]);

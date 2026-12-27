@@ -399,7 +399,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
               {isUrdu ? 'موجودہ نیٹ بقایا' : 'Current Net Balance'}
             </span>
             <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-white/60">
-              {finalBalance < 0 ? 'پیشگی (Advance)' : 'واجب الادا'}
+              {finalBalance < 0 ? 'دینا ہے (Payable)' : 'لینا ہے (Receivable)'}
             </span>
           </div>
           <p className={`text-xl font-black font-mono mt-1 ${
@@ -479,7 +479,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
                       <td className={`p-3 text-center font-mono font-extrabold ${
                         isAdv ? 'text-emerald-700 bg-emerald-50/60' : 'text-amber-950 bg-amber-50/60'
                       }`}>
-                        {Math.abs(entry.runningBalance).toLocaleString()} {isAdv ? 'پیشگی' : ''}
+                        {Math.abs(entry.runningBalance).toLocaleString()} {isAdv ? 'دینا ہے' : ''}
                       </td>
                       {canEditLedger && onEditLedgerEntry && (
                         <td className="p-2 text-center no-print">
@@ -513,7 +513,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
                   <td className={`p-3 text-center font-mono font-black text-base ${
                     finalBalance < 0 ? 'text-emerald-800' : 'text-amber-950'
                   }`}>
-                    {Math.abs(finalBalance).toLocaleString()} {finalBalance < 0 ? 'پیشگی' : ''}
+                    {Math.abs(finalBalance).toLocaleString()} {finalBalance < 0 ? 'دینا ہے' : ''}
                   </td>
                   {canEditLedger && onEditLedgerEntry && <td className="no-print" />}
                 </tr>

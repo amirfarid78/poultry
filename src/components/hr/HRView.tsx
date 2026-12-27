@@ -59,8 +59,8 @@ export const HRView: React.FC<HRViewProps> = ({
     setShowAdvanceModal(false);
     setNotice(
       isUrdu 
-        ? `${selectedEmp.name} کو Rs ${advanceAmount.toLocaleString()} پیشگی رقم ادا کر دی گئی`
-        : `Advance Rs ${advanceAmount.toLocaleString()} given to ${selectedEmp.name}`
+        ? `${selectedEmp.name} کو Rs ${advanceAmount.toLocaleString()} ادھار رقم ادا کر دی گئی`
+        : `Loan Rs ${advanceAmount.toLocaleString()} given to ${selectedEmp.name}`
     );
     setTimeout(() => setNotice(null), 4000);
   };
@@ -135,12 +135,12 @@ export const HRView: React.FC<HRViewProps> = ({
         <div>
           <h2 className="text-xl font-black text-slate-900 flex items-center gap-2">
             <Users className="w-6 h-6 text-emerald-600" />
-            <span>{isUrdu ? 'ملازمین، تنخواہیں و پیشگی لون (Advances)' : 'HR, Staff Payroll & Advance Khata'}</span>
+            <span>{isUrdu ? 'ملازمین، تنخواہیں و ملازم ادھار (Loans)' : 'HR, Staff Payroll & Employee Loan Khata'}</span>
           </h2>
           <p className="text-xs text-slate-500">
             {isUrdu 
-              ? 'ڈرائیورز، آرڈر بکنگ، منشی تنخواہیں، کمیشن، پیشگی لونز اور ماہانہ کٹوتیاں' 
-              : 'Driver and booker payroll, advance loans recovery, and monthly salary slips.'}
+              ? 'ڈرائیورز، آرڈر بکنگ، منشی تنخواہیں، کمیشن، ملازم ادھار اور ماہانہ کٹوتیاں' 
+              : 'Driver and booker payroll, employee loan recovery, and monthly salary slips.'}
           </p>
         </div>
 
@@ -158,7 +158,7 @@ export const HRView: React.FC<HRViewProps> = ({
             className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-xl text-xs font-bold shadow-md transition"
           >
             <DollarSign className="w-4 h-4" />
-            <span>{isUrdu ? 'ملازم کو پیشگی لون دیں' : 'Issue Advance Loan'}</span>
+            <span>{isUrdu ? 'ملازم کو ادھار دیں' : 'Issue Employee Loan'}</span>
           </button>
         </div>
       </div>
@@ -185,7 +185,7 @@ export const HRView: React.FC<HRViewProps> = ({
                 <th className="p-3 border-b">{isUrdu ? 'عہدہ' : 'Role'}</th>
                 <th className="p-3 border-b">{isUrdu ? 'موبائل نمبر' : 'Phone'}</th>
                 <th className="p-3 border-b text-right">{isUrdu ? 'ماہانہ تنخواہ' : 'Salary'}</th>
-                <th className="p-3 border-b text-right text-rose-700">{isUrdu ? 'پیشگی لون بقایا' : 'Advance Balance'}</th>
+                <th className="p-3 border-b text-right text-rose-700">{isUrdu ? 'ملازم ادھار بقایا' : 'Loan Balance'}</th>
                 <th className="p-3 border-b text-center">{isUrdu ? 'اقدامات' : 'Actions'}</th>
               </tr>
             </thead>
@@ -248,7 +248,7 @@ export const HRView: React.FC<HRViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 text-slate-800 shadow-2xl">
             <h3 className="text-base font-bold text-slate-900 mb-3">
-              {isUrdu ? 'ملازم کو پیشگی لون / ایڈوانس دیں' : 'Issue Employee Advance / Loan'}
+              {isUrdu ? 'ملازم کو ادھار دیں' : 'Issue Employee Loan'}
             </h3>
 
             <form onSubmit={handleGiveAdvance} className="space-y-3 text-xs">
@@ -263,7 +263,7 @@ export const HRView: React.FC<HRViewProps> = ({
                 >
                   {employees.map((emp) => (
                     <option key={emp.id} value={emp.id}>
-                      {emp.name} ({emp.role}) - Current Advance: Rs {emp.advanceBalance}
+                      {emp.name} ({emp.role}) - Current Loan: Rs {emp.advanceBalance}
                     </option>
                   ))}
                 </select>
@@ -271,7 +271,7 @@ export const HRView: React.FC<HRViewProps> = ({
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
-                  {isUrdu ? 'ایڈوانس رقم (روپے):' : 'Advance Amount (PKR):'}
+                  {isUrdu ? 'ادھار رقم (روپے):' : 'Loan Amount (PKR):'}
                 </label>
                 <input
                   type="number"
@@ -290,7 +290,7 @@ export const HRView: React.FC<HRViewProps> = ({
                   type="text"
                   value={advanceNotes}
                   onChange={(e) => setAdvanceNotes(e.target.value)}
-                  placeholder={isUrdu ? 'مثلاً: ماہانہ پیشگی ضرورت' : 'e.g. Monthly advance'}
+                  placeholder={isUrdu ? 'مثلاً: ماہانہ ضرورت' : 'e.g. Monthly need'}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 />
               </div>
