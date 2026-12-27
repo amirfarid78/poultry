@@ -32,6 +32,18 @@
 //   * Invoice edits are chained: the reissued invoice waits until its void
 //     has replayed, so a failed void can never double-count the sale on the
 //     server.
+//   * Document-number collisions self-heal: invoice_number / receipt_number
+//     / purchase_number are UNIQUE, and two devices numbering offline (or a
+//     device whose local list was behind) can assign a number that already
+//     exists server-side under a different document. The upsert then fails
+//     23505 forever and Retry can never succeed (27 Dec 2026: phone
+//     INV-2767 vs server INV-2767 of another customer). On a 23505 against
+//     the *_number column the engine renumbers the document to the next
+//     free number (server + queued numbers considered), persists the new
+//     number into the outbox payload, records a visible renumber note for
+//     the SyncBadge panel, and retries — capped at MAX_RENUMBER_ATTEMPTS.
+//     It NEVER upserts onConflict on the number column, so the other
+//     party's document can never be overwritten.
 //
 // Conflict rule (documented): last-write-wins with the SERVER as the source
 // of truth. Replay upserts overwrite the server row for the same key, so the
@@ -57,10 +69,16 @@ import {
   reviveDeadEntries,
   removeOutbox,
   markOutboxError,
+  updateOutboxPayload,
   isUuid,
   outboxEntityId,
   type OutboxEntry,
 } from './offline';
+import {
+  nextFreeDocNumber,
+  isDocNumberCollision,
+  renumberText,
+} from '../utils/docNumbers';
 
 /** One stuck outbox entry, described for the sync-problems panel. */
 export interface SyncProblem {
@@ -132,6 +150,19 @@ function collectProblems(all: OutboxEntry[]): SyncProblem[] {
     .map(describeOutboxEntry);
 }
 
+/** A document renumbered during sync after a number collision. Surfaced
+ * in the SyncBadge panel so the change is never silent — a printed bill
+ * may still carry the old number. Persisted across reloads until cleared. */
+export interface SyncRenumber {
+  table: string;
+  /** Document id (the renumbered doc, never the other party's). */
+  docId: string;
+  from: string;
+  to: string;
+  partyName: string | null;
+  at: string;
+}
+
 export interface SyncStatus {
   isOnline: boolean;
   isSyncing: boolean;
@@ -142,6 +173,8 @@ export interface SyncStatus {
   deadError: string | null;
   /** Stuck entries (dead / retried / errored) for the problems panel. */
   problems: SyncProblem[];
+  /** Recent document renumbers (newest first) for the panel + app state. */
+  renumbers: SyncRenumber[];
   lastSyncAt: string | null;
   lastError: string | null;
 }
@@ -152,6 +185,8 @@ export interface SyncEngine {
   syncNow(): Promise<void>;
   /** Move quarantined entries back to the live queue and sync immediately. */
   retryFailed(): Promise<void>;
+  /** Dismiss the renumber notes shown in the sync panel. */
+  clearRenumberNotes(): void;
 }
 
 const SYNC_INTERVAL_MS = 30_000;
@@ -211,6 +246,118 @@ async function resolveLedgerRowId(
   return { kind: 'missing' };
 }
 
+/** Tables whose document number is UNIQUE server-side and can collide
+ * across devices. Maps table -> DB column + camelCase payload field. */
+const NUMBERED_TABLES: Record<string, { column: string; field: string }> = {
+  invoices: { column: 'invoice_number', field: 'invoiceNumber' },
+  receipts: { column: 'receipt_number', field: 'receiptNumber' },
+  purchases: { column: 'purchase_number', field: 'purchaseNumber' },
+};
+
+/** Renumber-and-retry cap per replay: each collision reveals one more
+ * taken number, so this converges in 1 attempt in practice; the cap only
+ * guards against a pathological loop. */
+const MAX_RENUMBER_ATTEMPTS = 5;
+
+interface ReplayContext {
+  pendingInserts: Set<string>;
+  /** Live queue snapshot (for local doc numbers + same-doc payload fixes). */
+  queue: OutboxEntry[];
+  onRenumber: (r: SyncRenumber) => void;
+}
+
+/**
+ * Write one numbered document, renumbering on a *_number unique collision.
+ * `write` performs the actual upsert/update for a payload and returns the
+ * PostgREST error (or null). On collision: fetch server numbers for the
+ * prefix, pick the next free (server + queued local numbers considered),
+ * persist the new number into this entry's outbox payload and into any
+ * other queued payload referencing this document (ledger-edit detail
+ * strings, same-doc updates), record a visible renumber note, retry.
+ * The other party's document is never touched: conflict target stays 'id'.
+ */
+async function writeNumberedDoc(
+  db: SupabaseClient,
+  entry: OutboxEntry,
+  ctx: ReplayContext,
+  write: (payload: Record<string, unknown>) => Promise<unknown>
+): Promise<void> {
+  const spec = NUMBERED_TABLES[entry.table];
+  const payload = entry.payload as Record<string, unknown>;
+  const knownTaken = new Set<string>();
+  let current = strField(payload[spec.field]);
+
+  for (let attempt = 0; ; attempt++) {
+    const error = await write(payload);
+    if (!error) return;
+    if (!current || attempt >= MAX_RENUMBER_ATTEMPTS || !isDocNumberCollision(error, spec.column)) {
+      throw error;
+    }
+    knownTaken.add(current);
+    const prefix = current.replace(/-?\d+$/, '');
+    // Server numbers for this prefix, newest first (numbers grow with
+    // time, so the max suffix is in the recent window; the retry loop
+    // learns any straggler from the next collision itself).
+    const { data, error: qErr } = await db
+      .from(entry.table)
+      .select(spec.column)
+      .like(spec.column, `${prefix}-%`)
+      .order('created_at', { ascending: false })
+      .limit(1000);
+    if (qErr) throw error; // surface the collision; entry stays queued
+    const serverNumbers = (data ?? []).map(
+      (r) => (r as unknown as Record<string, unknown>)[spec.column] as string
+    );
+    const queuedNumbers = ctx.queue
+      .filter((e) => e.table === entry.table)
+      .map((e) => strField((e.payload as Record<string, unknown>)[spec.field]))
+      .filter((n): n is string => !!n);
+    const next = nextFreeDocNumber(current, [
+      ...serverNumbers,
+      ...queuedNumbers,
+      ...knownTaken,
+    ]);
+
+    // Renumber this payload and persist it into the queue, so a later
+    // retry (or app restart) never replays the colliding number.
+    payload[spec.field] = next;
+    await updateOutboxPayload(entry.id, payload).catch(() => {});
+    // Fix other queued payloads referencing THIS document: same-doc
+    // writes carry the number field; ledger edits embed it in detail text.
+    const docId = strField(payload.id);
+    for (const other of ctx.queue) {
+      if (other.id === entry.id) continue;
+      const op = other.payload as Record<string, unknown>;
+      let changed = false;
+      if (other.table === entry.table && docId && op.id === docId && op[spec.field] === current) {
+        op[spec.field] = next;
+        changed = true;
+      }
+      if (other.table === 'ledger_edits' && docId && op.refId === docId) {
+        for (const k of ['detail', 'detailUrdu'] as const) {
+          if (typeof op[k] === 'string' && (op[k] as string).includes(current)) {
+            op[k] = renumberText(op[k] as string, current, next);
+            changed = true;
+          }
+        }
+      }
+      if (changed) await updateOutboxPayload(other.id, op).catch(() => {});
+    }
+    ctx.onRenumber({
+      table: entry.table,
+      docId: docId ?? '',
+      from: current,
+      to: next,
+      partyName:
+        strField(payload.customerName) ??
+        strField(payload.supplierName) ??
+        strField(payload.partyName),
+      at: new Date().toISOString(),
+    });
+    current = next;
+  }
+}
+
 /**
  * Replay one entry. Returns true when the entry was handled and can be
  * removed, false to defer it quietly (stays queued for a later run without
@@ -219,8 +366,9 @@ async function resolveLedgerRowId(
 async function replayOne(
   db: SupabaseClient,
   entry: OutboxEntry,
-  pendingInserts: Set<string>
+  ctx: ReplayContext
 ): Promise<boolean> {
+  const pendingInserts = ctx.pendingInserts;
   const table = entry.table as OutboxTable;
 
   // party_deletes: route to the SECURITY DEFINER cascade RPC — it
@@ -359,20 +507,26 @@ async function replayOne(
     return true;
   }
 
-  const row = mapToDbRow(table, entry.payload);
-
   if (entry.op === 'update') {
-    const { id, ...rest } = row;
-    // Strip ONLY undefined (absent fields in a partial update). null means
-    // "clear this field" and must reach the server: stripping nulls made
-    // every cleared phone/address/note silently resurrect on the next
-    // refresh, because the server kept the old value. The row mappers emit
-    // undefined (not null) for absent fields, so partial updates stay safe.
-    const cleaned = Object.fromEntries(
-      Object.entries(rest).filter(([, v]) => v !== undefined)
-    );
-    const { error } = await db.from(table).update(cleaned).eq('id', id);
-    if (error) throw error;
+    const writeUpdate = async (payload: Record<string, unknown>) => {
+      const { id, ...rest } = mapToDbRow(table, payload);
+      // Strip ONLY undefined (absent fields in a partial update). null means
+      // "clear this field" and must reach the server: stripping nulls made
+      // every cleared phone/address/note silently resurrect on the next
+      // refresh, because the server kept the old value. The row mappers emit
+      // undefined (not null) for absent fields, so partial updates stay safe.
+      const cleaned = Object.fromEntries(
+        Object.entries(rest).filter(([, v]) => v !== undefined)
+      );
+      const { error } = await db.from(table).update(cleaned).eq('id', id);
+      return error;
+    };
+    if (NUMBERED_TABLES[table]) {
+      await writeNumberedDoc(db, entry, ctx, writeUpdate);
+    } else {
+      const error = await writeUpdate(entry.payload as Record<string, unknown>);
+      if (error) throw error;
+    }
     return true;
   }
 
@@ -380,12 +534,22 @@ async function replayOne(
   const target = conflictTarget(table);
   if (target === null) {
     // trip_pings: append-only, no conflict key.
-    const { error } = await db.from(table).insert(row);
+    const { error } = await db.from(table).insert(mapToDbRow(table, entry.payload));
     if (error) throw error;
     return true;
   }
-  const { error } = await db.from(table).upsert(row, { onConflict: target });
-  if (error) throw error;
+  const writeUpsert = async (payload: Record<string, unknown>) => {
+    const { error } = await db
+      .from(table)
+      .upsert(mapToDbRow(table, payload), { onConflict: target });
+    return error;
+  };
+  if (NUMBERED_TABLES[table]) {
+    await writeNumberedDoc(db, entry, ctx, writeUpsert);
+  } else {
+    const error = await writeUpsert(entry.payload as Record<string, unknown>);
+    if (error) throw error;
+  }
   return true;
 }
 
@@ -404,6 +568,29 @@ export function noteSyncProblem(message: string): void {
  * Starts (or returns) the process-wide sync engine. Safe to call repeatedly;
  * the first call's client is kept.
  */
+const RENUMBER_STORAGE_KEY = 'mm_doc_renumbers';
+const MAX_RENUMBER_NOTES = 10;
+
+function loadRenumberNotes(): SyncRenumber[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(RENUMBER_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as SyncRenumber[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRenumberNotes(notes: SyncRenumber[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(RENUMBER_STORAGE_KEY, JSON.stringify(notes));
+  } catch {
+    /* storage unavailable; notes still show for this session */
+  }
+}
+
 export function startSyncEngine(db: SupabaseClient): SyncEngine {
   if (singleton) return singleton;
 
@@ -415,6 +602,7 @@ export function startSyncEngine(db: SupabaseClient): SyncEngine {
     deadCount: 0,
     deadError: null,
     problems: [],
+    renumbers: loadRenumberNotes(),
     lastSyncAt: null,
     lastError: null,
   };
@@ -514,7 +702,15 @@ export function startSyncEngine(db: SupabaseClient): SyncEngine {
           if (vid && voidedIds.has(vid) && !voidDone.has(vid)) continue;
         }
         try {
-          const done = await replayOne(db, entry, pendingInserts);
+          const done = await replayOne(db, entry, {
+            pendingInserts,
+            queue: entries,
+            onRenumber: (r) => {
+              const notes = [r, ...state.renumbers].slice(0, MAX_RENUMBER_NOTES);
+              saveRenumberNotes(notes);
+              setState({ renumbers: notes });
+            },
+          });
           if (done) {
             await removeOutbox(entry.id);
             if (entry.table === 'invoice_voids') {
@@ -566,6 +762,10 @@ export function startSyncEngine(db: SupabaseClient): SyncEngine {
       }
       await refreshPending();
       await syncNow();
+    },
+    clearRenumberNotes: () => {
+      saveRenumberNotes([]);
+      setState({ renumbers: [] });
     },
   };
 

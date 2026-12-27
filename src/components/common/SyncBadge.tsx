@@ -120,6 +120,17 @@ export default function SyncBadge({ language }: SyncBadgeProps) {
             {deadLabel}
           </button>
         )}
+        {status.renumbers.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setPanelOpen(true)}
+            title={detailsTitle}
+            aria-label={detailsTitle}
+            className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[11px] font-semibold text-sky-800 transition hover:bg-sky-200"
+          >
+            {isUrdu ? 'نمبر تبدیل ہوا' : 'Renumbered'}
+          </button>
+        )}
         {status.deadCount === 0 && status.lastError && (
           <button
             type="button"
@@ -175,6 +186,35 @@ export default function SyncBadge({ language }: SyncBadgeProps) {
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            {status.renumbers.length > 0 && (
+              <div className="mb-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                <div className="font-extrabold">
+                  {isUrdu ? 'دستاویز کا نمبر تبدیل ہوا' : 'Document renumbered'}
+                </div>
+                <ul className="mt-1 space-y-1">
+                  {status.renumbers.map((r, i) => (
+                    <li key={`${r.docId}-${r.to}-${i}`}>
+                      <span className="font-bold">{r.from} → {r.to}</span>
+                      {r.partyName && <span> · {r.partyName}</span>}
+                      <span className="text-sky-700"> · {formatWhen(r.at)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1.5 text-[11px] text-sky-700">
+                  {isUrdu
+                    ? 'یہ نمبر سرور پر پہلے سے کسی اور دستاویز کا تھا، اس لیے سنک کے وقت نیا نمبر دے دیا گیا۔ چھپے ہوئے بل پر پرانا نمبر ہو سکتا ہے — رقم اور کھاتہ وہی ہے۔'
+                    : 'That number already belonged to another document on the server, so a new number was assigned during sync. A printed bill may show the old number — amount and khata are unchanged.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => getSyncEngine()?.clearRenumberNotes()}
+                  className="mt-2 rounded-lg bg-sky-700 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-sky-800"
+                >
+                  {isUrdu ? 'سمجھ گیا' : 'Got it'}
+                </button>
+              </div>
+            )}
 
             {status.problems.length > 0 ? (
               <ul className="space-y-2">{status.problems.map(renderProblem)}</ul>

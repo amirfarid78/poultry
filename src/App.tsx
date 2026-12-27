@@ -51,7 +51,7 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { Login } from './components/auth/Login';
 import { Signup } from './components/auth/Signup';
 import { DEFAULT_TAB, canView } from './lib/permissions';
-import { nextDocNumber } from './utils/docNumbers';
+import { nextDocNumber, renumberText } from './utils/docNumbers';
 import { fetchPublicInvoice } from './lib/publicInvoice';
 
 // Supabase data + offline sync
@@ -381,10 +381,58 @@ function AppShell() {
   // shields pending writes, so refreshing with a non-empty queue is safe
   // and is what keeps the 30s poll working.
   const lastSyncAtRef = React.useRef<string | null>(null);
+  // Renumbers already applied to local state (docId -> new number), so a
+  // persisted note from a previous session isn't re-applied on every emit.
+  const appliedRenumberRef = React.useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!session) return;
     const engine = startSyncEngine(supabase);
     const unsub = engine.subscribe((s) => {
+      // A document renumbered during sync (number collision with another
+      // party's document): mirror the new number into local state at once
+      // — the document itself plus its optimistic ledger rows (folio +
+      // detail strings) — scoped strictly by document id, so the other
+      // party's document carrying the old number is never touched. The
+      // post-sync refresh would also fix this from the server, but the
+      // khata must not show the old number in the meantime (or if the
+      // refresh itself fails).
+      const fresh = s.renumbers.filter(
+        (r) => r.docId && !appliedRenumberRef.current.has(`${r.docId}:${r.to}`)
+      );
+      if (fresh.length > 0) {
+        for (const r of fresh) appliedRenumberRef.current.add(`${r.docId}:${r.to}`);
+        setAppState((prev) => {
+          let next = prev;
+          for (const r of fresh) {
+            const fixDoc = <T extends { id: string }>(
+              docs: T[],
+              get: (d: T) => string,
+              set: (d: T, n: string) => T
+            ): T[] =>
+              docs.map((d) =>
+                d.id === r.docId && get(d) === r.from ? set(d, r.to) : d
+              );
+            next = {
+              ...next,
+              invoices: fixDoc(next.invoices, (d) => d.invoiceNumber, (d, n) => ({ ...d, invoiceNumber: n })),
+              receipts: fixDoc(next.receipts, (d) => d.receiptNumber, (d, n) => ({ ...d, receiptNumber: n })),
+              purchases: fixDoc(next.purchases, (d) => d.purchaseNumber, (d, n) => ({ ...d, purchaseNumber: n })),
+              ledgerEntries: next.ledgerEntries.map((e) =>
+                e.refId === r.docId
+                  ? {
+                      ...e,
+                      folioNo: e.folioNo === r.from ? r.to : e.folioNo,
+                      detail: renumberText(e.detail, r.from, r.to),
+                      detailUrdu: renumberText(e.detailUrdu, r.from, r.to),
+                    }
+                  : e
+              ),
+            };
+          }
+          stateRef.current = next;
+          return next;
+        });
+      }
       if (
         !s.isSyncing &&
         s.lastSyncAt &&

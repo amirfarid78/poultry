@@ -1,5 +1,6 @@
 import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl } from './calculations';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
+import { parseDocNumber, nextFreeDocNumber, isDocNumberCollision, renumberText } from './docNumbers';
 import { reconcileState } from '../lib/remote';
 import { describeOutboxEntry } from '../lib/sync';
 import { createBlankState, type AppState } from '../services/store';
@@ -1845,6 +1846,80 @@ export function runAcceptanceTests() {
       testName: 'Terminology: no پیشگی/Advance; دینا ہے (Payable) / لینا ہے (Receivable) customer+supplier WhatsApp + formatPKR',
       passed,
       details: `invNeg دینا ہے=${invNeg.includes('دینا ہے')}, invPos لینا ہے=${invPos.includes('لینا ہے')}, suppNeg لینا ہے=${ledSuppNeg.includes('لینا ہے')}, suppPos دینا ہے=${ledSuppPos.includes('دینا ہے')}`,
+    });
+  }
+
+  // Test 64: RENUMBER — next free doc number after a collision (27 Dec
+  // 2026: phone INV-2767 vs server INV-2767 of another customer). Result
+  // is max(existing same-prefix, desired) + 1, never a taken number.
+  {
+    const cases: Array<[string, string[], string]> = [
+      // Server already at 2767 (Zaheer), phone doc also 2767 -> 2768.
+      ['INV-2767', ['INV-2765', 'INV-2766', 'INV-2767'], 'INV-2768'],
+      // Server ahead of the phone (other device kept selling) -> past max.
+      ['INV-2767', ['INV-2767', 'INV-2790', 'INV-2780'], 'INV-2791'],
+      // Queued local numbers count too (two pending docs).
+      ['REC-9366', ['REC-9365', 'REC-9366', 'REC-9367'], 'REC-9368'],
+      // Other prefixes ignored; gaps not reused (max+1, never backfill).
+      ['PUR-127', ['INV-9999', 'PUR-120', 'PUR-127'], 'PUR-128'],
+      // Desired above everything known -> desired+1 (never the taken one).
+      ['INV-3000', ['INV-2767'], 'INV-3001'],
+      // No numeric suffix -> -2, -3 until free.
+      ['INV-X', ['INV-X', 'INV-X-2'], 'INV-X-3'],
+    ];
+    const bad = cases.filter(([d, ex, want]) => nextFreeDocNumber(d, ex) !== want);
+    const parsed = parseDocNumber('INV-2767');
+    const passed =
+      bad.length === 0 &&
+      parsed?.prefix === 'INV' && parsed?.suffix === 2767 &&
+      parseDocNumber('REC-SP-01')?.suffix === 1 &&
+      parseDocNumber('') === null && parseDocNumber(null) === null;
+    results.push({
+      testName: 'Renumber: nextFreeDocNumber max+1 past server+queued, prefix-scoped, no backfill',
+      passed,
+      details: bad.length ? `bad=${JSON.stringify(bad)}` : `cases=${cases.length} ok`,
+    });
+  }
+
+  // Test 65: COLLISION DETECTION — only 23505 on the *_number column is
+  // renumberable; id collisions and other errors must surface as-is.
+  {
+    const col = 'invoice_number';
+    const passed =
+      isDocNumberCollision(
+        { code: '23505', message: 'duplicate key value violates unique constraint "invoices_invoice_number_key"', details: 'Key (invoice_number)=(INV-2767) already exists.' },
+        col
+      ) &&
+      isDocNumberCollision({ code: '23505', message: 'duplicate key', details: 'Key (receipt_number)=(REC-1) already exists.' }, 'receipt_number') &&
+      // Same-doc id collision: NOT renumberable.
+      !isDocNumberCollision({ code: '23505', message: 'duplicate key value violates unique constraint "invoices_pkey"', details: 'Key (id)=(abc) already exists.' }, col) &&
+      // Wrong column for this table.
+      !isDocNumberCollision({ code: '23505', details: 'Key (receipt_number)=(REC-1) already exists.' }, col) &&
+      // Other error codes / shapes.
+      !isDocNumberCollision({ code: '42501', message: 'permission denied for invoice_number' }, col) &&
+      !isDocNumberCollision(new Error('network down'), col) &&
+      !isDocNumberCollision(null, col) &&
+      !isDocNumberCollision(undefined, col);
+    results.push({
+      testName: 'Renumber: isDocNumberCollision only 23505 on the number column',
+      passed,
+      details: 'invoice/receipt collision=true; id/wrong-column/other=false',
+    });
+  }
+
+  // Test 66: RENUMBER TEXT — ledger detail strings of the renumbered doc
+  // follow the new number; unrelated text untouched.
+  {
+    const passed =
+      renumberText('Discount (رعایت) on INV-2767', 'INV-2767', 'INV-2768') === 'Discount (رعایت) on INV-2768' &&
+      renumberText('وائڈ واپسی: ادائیگی REC-9366', 'REC-9366', 'REC-9368') === 'وائڈ واپسی: ادائیگی REC-9368' &&
+      renumberText('Sale: 120 kg', 'INV-2767', 'INV-2768') === 'Sale: 120 kg' &&
+      renumberText('', 'INV-2767', 'INV-2768') === '' &&
+      renumberText(null, 'INV-2767', 'INV-2768') === '';
+    results.push({
+      testName: 'Renumber: renumberText rewrites embedded doc number in detail strings',
+      passed,
+      details: 'EN + Urdu detail rewritten; unrelated/empty untouched',
     });
   }
 

@@ -264,6 +264,22 @@ export async function getSnapshot<T = unknown>(key: string): Promise<{ data: T; 
   return entry ? { data: entry.data as T, updated_at: entry.updated_at } : null;
 }
 
+/** Replace a queued entry's payload in place (attempts/error preserved).
+ * Used when sync renumbers a document after a number collision: the new
+ * number must survive in the queue so a later retry doesn't collide with
+ * the old number all over again. */
+export async function updateOutboxPayload(
+  id: string,
+  payload: Record<string, unknown>
+): Promise<void> {
+  await withDb(async (db) => {
+    const entry = await db.get('mm_outbox', id);
+    if (!entry) return;
+    entry.payload = payload;
+    await db.put('mm_outbox', entry);
+  });
+}
+
 /** Drop a queue entry after a successful replay. */
 export async function removeOutbox(id: string): Promise<void> {
   await withDb((db) => db.delete('mm_outbox', id));
