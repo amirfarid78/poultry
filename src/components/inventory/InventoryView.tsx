@@ -8,6 +8,7 @@ interface InventoryViewProps {
   language: 'en' | 'ur';
   onUpdateInventory: (items: InventoryItem[]) => void;
   onRecordMortality?: (deadKg: number, reason: string) => void;
+  onZeroStock?: () => void;
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -15,10 +16,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   currentRole,
   language,
   onUpdateInventory,
-  onRecordMortality
+  onRecordMortality,
+  onZeroStock
 }) => {
   const isUrdu = language === 'ur';
   const [showMortalityModal, setShowMortalityModal] = useState(false);
+  const [showZeroConfirm, setShowZeroConfirm] = useState(false);
   const [showAddStockModal, setShowAddStockModal] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string>(inventory[0]?.id || '');
   const [deadCount, setDeadCount] = useState<number>(0);
@@ -106,6 +109,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <Plus className="w-4 h-4" />
             <span>{isUrdu ? 'اسٹاک مال آمد / ایڈجسٹ کریں' : 'Add / Restock Live Stock'}</span>
           </button>
+
+          {currentRole === 'owner' && onZeroStock && (
+            <button
+              onClick={() => setShowZeroConfirm(true)}
+              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md transition"
+            >
+              <span>{isUrdu ? 'اسٹاک صفر کریں' : 'Zero Stock'}</span>
+            </button>
+          )}
 
           <button
             onClick={() => setShowMortalityModal(true)}
@@ -390,6 +402,37 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showZeroConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" dir={isUrdu ? 'rtl' : 'ltr'}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 space-y-4">
+            <h3 className="text-base font-black text-slate-900">
+              {isUrdu ? 'اسٹاک صفر کریں؟' : 'Zero the stock?'}
+            </h3>
+            <p className="text-xs text-slate-600 font-semibold leading-relaxed">
+              {isUrdu
+                ? `موجودہ اسٹاک ${totalWeight.toLocaleString()} کلو (${totalBirds.toLocaleString()} پرندے) صفر کر دیا جائے گا اور جرنل میں اسٹاک صفر ایڈجسٹمنٹ کی انٹری بن جائے گی۔ یہ عمل واپس نہیں ہوگا۔`
+                : `Current stock ${totalWeight.toLocaleString()} kg (${totalBirds.toLocaleString()} birds) will be set to zero and a stock-zero adjustment journal will be posted. This cannot be undone.`}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowZeroConfirm(false)}
+                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black px-3 py-2.5 rounded-xl transition"
+              >
+                {isUrdu ? 'منسوخ کریں' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { onZeroStock?.(); setShowZeroConfirm(false); }}
+                className="flex-1 bg-rose-700 hover:bg-rose-800 text-white text-xs font-black px-3 py-2.5 rounded-xl shadow transition"
+              >
+                {isUrdu ? 'ہاں، اسٹاک صفر کریں' : 'Yes, zero stock'}
+              </button>
+            </div>
           </div>
         </div>
       )}

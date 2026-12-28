@@ -12,8 +12,10 @@ import {
 import {
   calculateInvoice,
   formatPKR,
-  generateInvoiceWhatsAppUrl
+  generateInvoiceWhatsAppUrl,
+  sortPartiesBySequence,
 } from '../../utils/calculations';
+import { loadPartySequence } from '../../lib/partySequence';
 import { nextDocNumber } from '../../utils/docNumbers';
 import { generateInvoicePDF, brandingFromSettings, loadLogoDataUrl } from '../../utils/pdfGenerator';
 import { useBusiness } from '../../context/BusinessContext';
@@ -94,7 +96,8 @@ export const POSView: React.FC<POSViewProps> = ({
 }) => {
   const isUrdu = language === 'ur';
   const { settings: biz } = useBusiness();
-  const customers = parties.filter((p) => p.partyType === 'customer');
+  const partySeq = loadPartySequence();
+  const customers = sortPartiesBySequence(parties.filter((p) => p.partyType === 'customer'), partySeq);
   // Voided sales stay in state for audit but never show in the working lists.
   const liveInvoices = invoices.filter((i) => !i.isVoid);
   const voidedInvoices = invoices.filter((i) => i.isVoid);
@@ -997,7 +1000,7 @@ export const POSView: React.FC<POSViewProps> = ({
                 <div className={`w-6 h-6 rounded-lg flex items-center justify-center text-[10px] font-black ${
                   isSelected ? 'bg-white text-emerald-800' : 'bg-slate-200 text-slate-700'
                 }`}>
-                  {c.urduName ? c.urduName.charAt(0) : c.name.charAt(0)}
+                  {partySeq[c.id] ? partySeq[c.id] : (c.urduName ? c.urduName.charAt(0) : c.name.charAt(0))}
                 </div>
                 <div>
                   <div className="font-bold whitespace-nowrap">

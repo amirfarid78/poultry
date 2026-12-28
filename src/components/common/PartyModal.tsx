@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Party, PartyType } from '../../types';
-import { User, Building2, Phone, MapPin, Scale, CreditCard, X, Check, Shield } from 'lucide-react';
+import { User, Building2, Phone, MapPin, Scale, CreditCard, X, Check, Shield, ListOrdered } from 'lucide-react';
+import { getPartySequence, setPartySequence } from '../../lib/partySequence';
 
 interface PartyModalProps {
   isOpen: boolean;
@@ -33,6 +34,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
   const [creditLimit, setCreditLimit] = useState<number>(200000);
   const [defaultKilo, setDefaultKilo] = useState<number>(80);
   const [cnic, setCnic] = useState('');
+  const [routeSeq, setRouteSeq] = useState<string>('');
 
   useEffect(() => {
     if (initialParty) {
@@ -53,6 +55,8 @@ export const PartyModal: React.FC<PartyModalProps> = ({
       setCreditLimit(initialParty.creditLimit || 200000);
       setDefaultKilo(initialParty.defaultKilo || 80);
       setCnic(initialParty.cnic || '');
+      const seq = getPartySequence(initialParty.id);
+      setRouteSeq(seq ? String(seq) : '');
     } else {
       setPartyType(defaultPartyType);
       setName('');
@@ -68,6 +72,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
       setCreditLimit(defaultPartyType === 'customer' ? 200000 : 1000000);
       setDefaultKilo(defaultPartyType === 'customer' ? 80 : 1000);
       setCnic('');
+      setRouteSeq('');
     }
   }, [initialParty, defaultPartyType, isOpen]);
 
@@ -83,7 +88,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
     const finalOpeningBal = balanceType === 'advance' ? -Math.abs(openingBalance) : Math.abs(openingBalance);
 
     const savedParty: Party = {
-      id: initialParty?.id || `${partyType === 'customer' ? 'cust' : 'supp'}-${Date.now()}`,
+      id: initialParty?.id || crypto.randomUUID(),
       partyType,
       name: name.trim() || urduName.trim(),
       urduName: urduName.trim() || name.trim(),
@@ -100,6 +105,9 @@ export const PartyModal: React.FC<PartyModalProps> = ({
     };
 
     onSaveParty(savedParty);
+    // Shop-route sequence (device-local; never in the sync payload).
+    const seqNum = parseInt(routeSeq, 10);
+    setPartySequence(savedParty.id, Number.isFinite(seqNum) && seqNum > 0 ? seqNum : null);
     onClose();
   };
 
@@ -338,6 +346,27 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-slate-800"
               />
             </div>
+          </div>
+
+          {/* Shop-route sequence number (client, 28 Dec 2026) */}
+          <div>
+            <label className="block font-bold text-slate-700 mb-1 flex items-center gap-1">
+              <ListOrdered className="w-3 h-3 text-slate-500" />
+              <span>{isUrdu ? 'روٹ نمبر (ترتیب):' : 'Route Sequence Number:'}</span>
+            </label>
+            <input
+              type="number"
+              min={1}
+              value={routeSeq}
+              onChange={(e) => setRouteSeq(e.target.value)}
+              placeholder={isUrdu ? 'مثال: 1، 2، 3 — خالی چھوڑیں تو آخر میں آئے گا' : 'e.g. 1, 2, 3 — blank goes last'}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-slate-800"
+            />
+            <p className="text-[10px] text-slate-500 mt-1">
+              {isUrdu
+                ? 'دکانوں کی لائن والی ترتیب کا نمبر لکھیں — گاہک ہر فہرست میں اسی نمبر کی ترتیب سے آئیں گے۔ یہ نمبر اسی فون/ڈیوائس پر محفوظ رہتا ہے۔'
+                : 'Route order number — parties list in this sequence everywhere. Saved on this device.'}
+            </p>
           </div>
 
           {/* Actions */}

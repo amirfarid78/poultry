@@ -812,9 +812,15 @@ export function getPurchaseSalePeriodRange(
  *   + بینک + والٹ (COA 1020 + 1030 JazzCash + 1040 Easypaisa)
  *   + دکانداروں کے پاس ادھار (Σ positive customer balances)
  *   + منڈی والوں سے لینا ہے (Σ |negative supplier balances|)
- *   + اسٹاک کی مالیت (BR-LIVE kg × cost rate)
  *   − منڈی والوں کو دینا ہے (Σ positive supplier balances)
  *   − گاہکوں کو دینا ہے (Σ |negative customer balances|)
+ *
+ * Stock value is NOT part of the circle (client instruction 28 Dec
+ * 2026: "اسٹاک کی مالیت یہاں سے ہٹا دیں" — he could not see where the
+ * stock figure came from and it confused the total). stockKg /
+ * stockRatePerKg / stockValue are still computed for the Balance
+ * Sheet and trial-balance integrity check, which value stock as an
+ * asset; they just no longer enter this total.
  *
  * Derivations deliberately match the existing dashboard KPIs so the
  * section never disagrees with them: cash/bank/wallets are the same
@@ -903,12 +909,12 @@ export function computePaisaCircle(input: PaisaCircleInput): PaisaCircle {
         })();
   const stockValue = stockRatePerKg > 0 ? Math.round(stockKg * stockRatePerKg) : 0;
 
+  // Stock excluded from the circle total (client, 28 Dec 2026).
   const total =
     cashInHand +
     bankAndWallets +
     receivables +
-    supplierAdvances +
-    stockValue -
+    supplierAdvances -
     supplierPayables -
     customerAdvances;
 
@@ -930,4 +936,116 @@ export function computePaisaCircle(input: PaisaCircleInput): PaisaCircle {
     payableSupplierCount: suppliers.filter((s) => (s.currentBalance || 0) > 0).length,
     total,
   };
+}
+
+// ---------------------------------------------------------------------
+// نقد و بینک بیلنس درستگی + سرمایہ (موری) — client requirements 28 Dec 2026.
+// Pure journal-spec builders: App.tsx turns each spec into a
+// GeneralJournalEntry and posts it through handleAddGeneralEntry, so
+// account balances, trial balance, balance sheet and Paisa Circle all
+// move together. The offset account is always مالک کا سرمایہ (3010):
+// correcting a wrong cash/bank figure or adding/withdrawing capital
+// changes what the owner has in the business, never a khata.
+// ---------------------------------------------------------------------
+
+export interface CapitalJournalSpec {
+  debitAccountCode: string;
+  creditAccountCode: string;
+  amount: number;
+  description: string;
+  descriptionUrdu: string;
+}
+
+const CASH_BANK_LABELS: Record<string, { en: string; ur: string }> = {
+  '1010': { en: 'Cash in Hand (Galla)', ur: 'نقد گلہ' },
+  '1020': { en: 'Bank Balance', ur: 'بینک بیلنس' },
+  '1030': { en: 'JazzCash Wallet', ur: 'جاز کیش والٹ' },
+  '1040': { en: 'Easypaisa Wallet', ur: 'ایزی پیسہ والٹ' },
+};
+
+/**
+ * Build the adjustment journals that move each cash/bank account from
+ * its current balance to the owner-entered correct balance.
+ * Increase → Dr cash/bank, Cr 3010. Decrease → Dr 3010, Cr cash/bank.
+ * Accounts already at target produce no entry. Targets for unknown
+ * codes are ignored (only 1010/1020/1030/1040 are correctable here).
+ */
+export function buildBalanceCorrectionSpecs(
+  accounts: readonly { code: string; balance: number }[],
+  targets: Readonly<Record<string, number>>
+): CapitalJournalSpec[] {
+  const specs: CapitalJournalSpec[] = [];
+  for (const code of Object.keys(CASH_BANK_LABELS)) {
+    if (!(code in targets)) continue;
+    const current = Math.round(accounts.find((a) => a.code === code)?.balance ?? 0);
+    const target = Math.round(targets[code] || 0);
+    const diff = target - current;
+    if (diff === 0) continue;
+    const label = CASH_BANK_LABELS[code];
+    specs.push({
+      debitAccountCode: diff > 0 ? code : '3010',
+      creditAccountCode: diff > 0 ? '3010' : code,
+      amount: Math.abs(diff),
+      description: `Balance correction: ${label.en} set to Rs ${target.toLocaleString('en-US')} (was Rs ${current.toLocaleString('en-US')})`,
+      descriptionUrdu: `بیلنس درستگی: ${label.ur} Rs ${target.toLocaleString('en-US')} کر دیا گیا (پہلے Rs ${current.toLocaleString('en-US')} تھا)`,
+    });
+  }
+  return specs;
+}
+
+/**
+ * سرمایہ شامل کریں (موری) / سرمایہ نکالیں — owner puts money into the
+ * business or takes it out, via نقد گلہ (1010) or بینک (1020).
+ * Add → Dr cash/bank, Cr 3010. Withdraw → Dr 3010, Cr cash/bank.
+ * Returns null for a non-positive amount or unknown account.
+ */
+export function buildCapitalMoveSpec(
+  kind: 'add' | 'withdraw',
+  accountCode: string,
+  amount: number
+): CapitalJournalSpec | null {
+  const amt = Math.round(amount || 0);
+  if (amt <= 0 || !(accountCode in CASH_BANK_LABELS)) return null;
+  const label = CASH_BANK_LABELS[accountCode];
+  return kind === 'add'
+    ? {
+        debitAccountCode: accountCode,
+        creditAccountCode: '3010',
+        amount: amt,
+        description: `Capital added (Mori) via ${label.en}`,
+        descriptionUrdu: `سرمایہ شامل (موری) — ${label.ur} میں`,
+      }
+    : {
+        debitAccountCode: '3010',
+        creditAccountCode: accountCode,
+        amount: amt,
+        description: `Capital withdrawn via ${label.en}`,
+        descriptionUrdu: `سرمایہ نکالا — ${label.ur} سے`,
+      };
+}
+
+/**
+ * Shop-route sequence ordering (client, 28 Dec 2026): customers are
+ * numbered by route sequence (پہلا نمبر، دوسرا نمبر…) and every list
+ * shows them line-wise in that order. Numbered parties first
+ * (ascending), unnumbered after, alphabetical within each group.
+ * The sequence map is device-local (localStorage) — no DB column is
+ * required and sync payloads are untouched.
+ */
+export function sortPartiesBySequence<T extends { id: string; name: string; urduName?: string }>(
+  parties: readonly T[],
+  sequence: Readonly<Record<string, number>>
+): T[] {
+  const seqOf = (p: T) => {
+    const n = sequence[p.id];
+    return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null;
+  };
+  return [...parties].sort((a, b) => {
+    const sa = seqOf(a);
+    const sb = seqOf(b);
+    if (sa !== null && sb !== null && sa !== sb) return sa - sb;
+    if (sa !== null && sb === null) return -1;
+    if (sa === null && sb !== null) return 1;
+    return (a.urduName || a.name).localeCompare(b.urduName || b.name, 'ur');
+  });
 }

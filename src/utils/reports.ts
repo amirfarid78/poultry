@@ -1649,9 +1649,9 @@ export interface BalanceSheet {
   equationDifference: number; // assets − (liabilities + equity); 0 by construction
   assetsMinusLiabilities: number;
   // Paisa-circle tie-in
-  paisaCircleTotal: number; // computePaisaCircle total (incl. stock)
+  paisaCircleTotal: number; // computePaisaCircle total (stock excluded since 28 Dec 2026)
   /** Working capital actually in the circle, excluding stock:
-   *  paisa total − stock + staff advances (net) + other bank (112x).
+   *  paisa total + staff advances (net) + other bank (112x).
    *  Reconciles: netWorkingCapital + stockValue = assets − liabilities. */
   netWorkingCapital: number;
 }
@@ -1744,7 +1744,7 @@ export function computeBalanceSheet(input: BalanceSheetInput): BalanceSheet {
     assetsMinusLiabilities: totalAssets - totalLiabilities,
     paisaCircleTotal: circle.total,
     netWorkingCapital:
-      circle.total - circle.stockValue + staffAdvances - staffPayable + otherBankBalance,
+      circle.total + staffAdvances - staffPayable + otherBankBalance,
   };
 }
 

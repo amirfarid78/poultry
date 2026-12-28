@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Party, LedgerEntry, Invoice, UserRole } from '../../types';
-import { formatPKR, generateLedgerWhatsAppUrl, isVoidReversalRow, computeAgingBuckets, todayPKT, type AgingBuckets } from '../../utils/calculations';
+import { formatPKR, generateLedgerWhatsAppUrl, isVoidReversalRow, computeAgingBuckets, todayPKT, sortPartiesBySequence, type AgingBuckets } from '../../utils/calculations';
+import { loadPartySequence } from '../../lib/partySequence';
 import { downloadFile } from '../../utils/exportImport';
 import { generateLedgerPDF, brandingFromSettings, loadLogoDataUrl } from '../../utils/pdfGenerator';
 import { useBusiness } from '../../context/BusinessContext';
@@ -54,7 +55,8 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
 }) => {
   const isUrdu = language === 'ur';
   const { settings: biz } = useBusiness();
-  const customers = parties.filter((p) => p.partyType === 'customer');
+  const partySeq = loadPartySequence();
+  const customers = sortPartiesBySequence(parties.filter((p) => p.partyType === 'customer'), partySeq);
   const canEditLedger = currentRole === 'owner' || currentRole === 'manager' || currentRole === 'accountant';
 
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(customers[0]?.id || '');
@@ -326,7 +328,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
             >
               {customers.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.urduName ? `${c.urduName} (${c.name})` : c.name} — Bal: {formatPKR(c.currentBalance, true)}
+                  {partySeq[c.id] ? `${partySeq[c.id]}. ` : ''}{c.urduName ? `${c.urduName} (${c.name})` : c.name} — Bal: {formatPKR(c.currentBalance, true)}
                 </option>
               ))}
             </select>

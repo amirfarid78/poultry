@@ -13,7 +13,9 @@ import {
   LedgerEntry,
   Purchase
 } from '../../types';
-import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, computePurchaseSaleSummary, computePaisaCircle, getPurchaseSalePeriodRange, todayPKT, isVoidReversalRow, type ShortageDisposition } from '../../utils/calculations';
+import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, computePurchaseSaleSummary, computePaisaCircle, getPurchaseSalePeriodRange, todayPKT, isVoidReversalRow, sortPartiesBySequence } from '../../utils/calculations';
+import { CapitalToolsModal, type CapitalToolTab } from '../common/CapitalToolsModal';
+import { loadPartySequence } from '../../lib/partySequence';
 import { downloadFile } from '../../utils/exportImport';
 import { useBusiness } from '../../context/BusinessContext';
 import { 
@@ -76,6 +78,8 @@ interface DashboardViewProps {
   purchases?: Purchase[];
   onNavigateTab: (tab: string) => void;
   onOpenReceiptModal: (partyId?: string) => void;
+  onCorrectCashBankBalances?: (targets: Record<string, number>) => void;
+  onCapitalMove?: (kind: 'add' | 'withdraw', accountCode: string, amount: number) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -94,14 +98,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   ledgerEntries,
   purchases = [],
   onNavigateTab,
-  onOpenReceiptModal
+  onOpenReceiptModal,
+  onCorrectCashBankBalances,
+  onCapitalMove
 }) => {
   const isUrdu = language === 'ur';
   const { settings: biz } = useBusiness();
   const [globalSearch, setGlobalSearch] = useState<string>('');
   const [activeReportTab, setActiveReportTab] = useState<'sales' | 'customers' | 'margin' | 'stock'>('sales');
+  const [capitalTool, setCapitalTool] = useState<CapitalToolTab | null>(null);
 
-  const customers = parties.filter((p) => p.partyType === 'customer');
+  const customers = sortPartiesBySequence(parties.filter((p) => p.partyType === 'customer'), loadPartySequence());
   const totalReceivables = customers.reduce((sum, c) => sum + Math.max(0, c.currentBalance), 0);
   const totalAdvances = customers.reduce((sum, c) => sum + Math.abs(Math.min(0, c.currentBalance)), 0);
 
@@ -184,9 +191,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     // Stock-rate fallback only; computePaisaCircle skips void purchases.
     purchases,
   });
-  const pcStockRateLabel = paisaCircle.stockRatePerKg > 0
-    ? `Rs ${paisaCircle.stockRatePerKg.toLocaleString(undefined, { maximumFractionDigits: 2 })}/kg`
-    : (isUrdu ? 'خریداری ریٹ ریکارڈ میں نہیں' : 'no purchase rate on record');
   // Formula lines in display order; `amount` is the SIGNED contribution
   // to the total, so a negative bank renders as a minus line honestly.
   const paisaLines: {
@@ -236,16 +240,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         }]
       : []),
     {
-      key: 'stock',
-      label: isUrdu ? 'اسٹاک کی مالیت' : 'Stock value',
-      sub: isUrdu
-        ? `${paisaCircle.stockKg.toLocaleString()} کلو × ${pcStockRateLabel} · سافٹ ویئر ریکارڈ کے مطابق`
-        : `${paisaCircle.stockKg.toLocaleString()} kg × ${pcStockRateLabel} · as per software record`,
-      amount: paisaCircle.stockValue,
-      tab: 'inventory',
-      Icon: Layers,
-    },
-    {
       key: 'payables',
       label: isUrdu ? 'منڈی والوں کو دینا ہے' : 'Owed to mandi (supplier payables)',
       sub: isUrdu
@@ -279,18 +273,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [psPeriod, setPsPeriod] = useState<'today' | 'week' | 'month' | 'custom'>('today');
   const [psCustomFrom, setPsCustomFrom] = useState<string>(todayStr);
   const [psCustomTo, setPsCustomTo] = useState<string>(todayStr);
-  const [shortageDisposition, setShortageDisposition] = useState<ShortageDisposition>(() => {
-    try {
-      const saved = localStorage.getItem('murgh_mandi_shortage_disposition');
-      return saved === 'loss' || saved === 'negative' ? saved : 'wastage';
-    } catch {
-      return 'wastage';
-    }
-  });
-  const changeDisposition = (d: ShortageDisposition) => {
-    setShortageDisposition(d);
-    try { localStorage.setItem('murgh_mandi_shortage_disposition', d); } catch { /* device storage unavailable */ }
-  };
   const livePurchases = (purchases ?? []).filter((p) => !p.isVoid);
   const psRange = getPurchaseSalePeriodRange(psPeriod, todayStr, psCustomFrom, psCustomTo);
   const ps = computePurchaseSaleSummary(liveInvoices, livePurchases, psRange.startDate, psRange.endDate);
@@ -307,11 +289,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       : psPeriod === 'month'
         ? (isUrdu ? 'اس مہینہ' : 'This month')
         : (isUrdu ? 'اپنی مرضی' : 'Custom');
-  const psDispositionLabel = shortageDisposition === 'wastage'
-    ? (isUrdu ? 'ضائع' : 'Wastage')
-    : shortageDisposition === 'loss'
-      ? (isUrdu ? 'نقصان' : 'Loss')
-      : (isUrdu ? 'منفی اسٹاک' : 'Negative stock');
 
   const URDU_WEEKDAYS = ['اتوار', 'پیر', 'منگل', 'بدھ', 'جمعرات', 'جمعہ', 'ہفتہ'];
   const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -688,7 +665,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* PAISA CIRCLE (پیسے کا چکر) — client's ask (27 Dec 2026): cash in
           pocket + bank/wallets + shopkeepers' udhaar + supplier
-          advances + stock value, minus mandi payables and customer
+          advances, minus mandi payables and customer
           advances = کل پیسا جو چکر میں ہے. Live position, no period
           selector. Every line is tappable to its detail view. */}
       <div className="bg-white rounded-2xl border border-emerald-200 shadow-sm overflow-hidden">
@@ -763,11 +740,51 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           <p className="text-xs text-slate-600 leading-relaxed">
             {isUrdu
-              ? 'یہ وہ کل رقم ہے جو اس وقت کاروبار کے چکر میں ہے — جیب، بینک، دکانداروں کے پاس اور اسٹاک میں، منڈی کو دینے والی رقم نکال کر۔'
-              : 'This is the total money in the business right now — in pocket, bank, with the shopkeepers and in stock, after taking out what is owed to the mandi.'}
+              ? 'یہ وہ کل رقم ہے جو اس وقت کاروبار کے چکر میں ہے — نقد گلہ، بینک اور دکانداروں کے پاس ادھار، منڈی کو دینے والی رقم نکال کر۔ اسٹاک اس میں شامل نہیں۔'
+              : 'This is the total money in the business right now — cash, bank and shopkeepers\u2019 udhaar, after taking out what is owed to the mandi. Stock is not included.'}
           </p>
+
+          {/* نقد/بینک درستگی + سرمایہ (موری) — client, 28 Dec 2026.
+              Owner only: these move owner capital. */}
+          {currentRole === 'owner' && onCorrectCashBankBalances && onCapitalMove && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setCapitalTool('correct')}
+                className="flex-1 min-w-[150px] bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black px-3 py-2.5 rounded-xl shadow transition"
+              >
+                {isUrdu ? 'نقد و بینک بیلنس درست کریں' : 'Correct Cash & Bank Balances'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCapitalTool('add')}
+                className="flex-1 min-w-[150px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-black px-3 py-2.5 rounded-xl transition"
+              >
+                {isUrdu ? 'سرمایہ شامل کریں (موری)' : 'Add Capital (Mori)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCapitalTool('withdraw')}
+                className="flex-1 min-w-[150px] bg-white hover:bg-rose-50 border border-rose-300 text-rose-700 text-xs font-black px-3 py-2.5 rounded-xl transition"
+              >
+                {isUrdu ? 'سرمایہ نکالیں' : 'Withdraw Capital'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {capitalTool && onCorrectCashBankBalances && onCapitalMove && (
+        <CapitalToolsModal
+          isOpen
+          onClose={() => setCapitalTool(null)}
+          accounts={accounts}
+          language={language}
+          initialTab={capitalTool}
+          onCorrectBalances={onCorrectCashBankBalances}
+          onCapitalMove={onCapitalMove}
+        />
+      )}
 
       {/* PURCHASE-SALE-PROFIT CARD — client's design (9 Dec 2026):
           1. منافع کا حساب  2. مال کا حساب  3. مال کی پیمنٹ اور نقصان.
@@ -885,47 +902,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               {ps.excessKg > 0 ? (
                 <div className="flex items-center justify-between px-4 py-2.5 bg-emerald-50">
-                  <span className="text-emerald-900 font-bold">{isUrdu ? 'اضافی فروخت (پرانے اسٹاک سے)' : 'Excess sale (from opening stock)'}</span>
+                  <span className="text-emerald-900 font-bold">{isUrdu ? 'آج مال اضافی آیا' : 'Extra stock received today'}</span>
                   <span className="font-mono font-bold text-emerald-800">{ps.excessKg.toLocaleString()} {isUrdu ? 'کلو' : 'kg'}</span>
                 </div>
               ) : (
                 <div className={`flex items-center justify-between px-4 py-2.5 ${ps.shortageKg > 0 ? 'bg-rose-100' : ''}`}>
-                  <span className={`font-bold ${ps.shortageKg > 0 ? 'text-rose-900' : 'text-slate-700'}`}>{isUrdu ? 'مال کا نقصان' : 'Stock shortage'}</span>
+                  <span className={`font-bold ${ps.shortageKg > 0 ? 'text-rose-900' : 'text-slate-700'}`}>{isUrdu ? 'آج نقصان ہوا (کمی)' : 'Shortage today (loss)'}</span>
                   <span className={`font-mono font-bold ${ps.shortageKg > 0 ? 'text-rose-800' : 'text-slate-900'}`}>{ps.shortageKg.toLocaleString()} {isUrdu ? 'کلو' : 'kg'}</span>
                 </div>
               )}
             </div>
-            {/* Shortage disposition: waste / loss / negative stock */}
-            <div className="px-4 py-3 bg-slate-50 border-t border-slate-100">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-bold text-slate-700">{isUrdu ? 'کمی کی نوعیت:' : 'Shortage goes to:'}</span>
-                {([
-                  ['wastage', isUrdu ? 'ضائع' : 'Wastage'],
-                  ['loss', isUrdu ? 'نقصان' : 'Loss'],
-                  ['negative', isUrdu ? 'منفی اسٹاک' : 'Negative stock'],
-                ] as const).map(([key, label]) => (
-                  <button
-                    key={key}
-                    onClick={() => changeDisposition(key)}
-                    className={`px-3 py-1.5 rounded-full font-bold transition ${
-                      shortageDisposition === key
-                        ? 'bg-rose-600 text-white shadow'
-                        : 'bg-white border border-slate-300 text-slate-700 hover:border-rose-400'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] text-slate-500 mt-1.5">
-                {isUrdu
-                  ? `کمی (${ps.shortageKg.toLocaleString()} کلو) "${psDispositionLabel}" میں ڈالی گئی ہے — اس کی قیمت نیچے اسی نام سے دکھائی گئی ہے۔`
-                  : `The shortage (${ps.shortageKg.toLocaleString()} kg) is classed as "${psDispositionLabel}" — its cost is shown under that head below.`}
-              </p>
-            </div>
             {ps.shortageKg > 0 && (
               <div className="px-4 py-2 bg-rose-700 text-white text-center text-sm font-black">
-                {isUrdu ? `مال کی کمی: ${ps.shortageKg.toLocaleString()} کلو` : `Stock shortage: ${ps.shortageKg.toLocaleString()} kg`}
+                {isUrdu ? `آج نقصان ہوا: ${ps.shortageKg.toLocaleString()} کلو کمی` : `Shortage today: ${ps.shortageKg.toLocaleString()} kg`}
               </div>
             )}
           </div>
@@ -954,9 +943,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <div className="flex items-center justify-between px-4 py-2.5 bg-rose-50">
                 <span className="text-rose-900 font-black">
-                  {isUrdu
-                    ? shortageDisposition === 'wastage' ? 'ضائع مال کا مالی نقصان' : shortageDisposition === 'loss' ? 'مال کا مالی نقصان' : 'منفی اسٹاک کی قیمت'
-                    : shortageDisposition === 'wastage' ? 'Financial loss — wastage' : shortageDisposition === 'loss' ? 'Financial loss on stock' : 'Value of negative stock'}
+                  {isUrdu ? 'کمی والے مال کا نقصان (صرف معلومات کے لیے)' : 'Loss on short stock (for information)'}
                 </span>
                 <span className="font-mono font-black text-rose-800 text-base">Rs {ps.shortageCost.toLocaleString()}</span>
               </div>

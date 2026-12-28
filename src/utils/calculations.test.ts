@@ -1,4 +1,4 @@
-import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl } from './calculations';
+import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl } from './calculations';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
 import { parseDocNumber, nextFreeDocNumber, isDocNumberCollision, renumberText } from './docNumbers';
 import { reconcileState } from '../lib/remote';
@@ -1010,8 +1010,9 @@ export function runAcceptanceTests() {
   }
 
   // Test 41: STOCK VALUE at closing average cost — BR-LIVE 100 kg ×
-  // Rs 400/kg (closingStock.avgCostPerKg) = Rs 40,000. Other inventory
-  // rows are not live-bird stock and must not be valued here.
+  // Rs 400/kg (closingStock.avgCostPerKg) = Rs 40,000, still computed
+  // for the balance sheet but EXCLUDED from the circle total (client,
+  // 28 Dec 2026: stock line removed from Paisa Circle).
   {
     const pc = computePaisaCircle({
       accounts: [pcAcct('1010', 500000)],
@@ -1025,11 +1026,11 @@ export function runAcceptanceTests() {
     });
     const passed =
       pc.stockKg === 100 && pc.stockRatePerKg === 400 &&
-      pc.stockValue === 40000 && pc.total === 540000;
+      pc.stockValue === 40000 && pc.total === 500000;
     results.push({
-      testName: 'Paisa Circle stock: BR-LIVE 100kg x avg cost 400 = 40,000 (avg cost beats latest rate)',
+      testName: 'Paisa Circle stock value 40,000 computed but excluded from total (500,000 cash only)',
       passed,
-      details: `Expected stockValue 40000, total 540000 -> Got stockKg ${pc.stockKg}, rate ${pc.stockRatePerKg}, stockValue ${pc.stockValue}, total ${pc.total}`
+      details: `Expected stockValue 40000, total 500000 -> Got stockKg ${pc.stockKg}, rate ${pc.stockRatePerKg}, stockValue ${pc.stockValue}, total ${pc.total}`
     });
   }
 
@@ -1055,12 +1056,12 @@ export function runAcceptanceTests() {
       inventory: [{ code: 'BR-LIVE', currentWeightKg: 50 }],
     });
     const passed =
-      pc.stockRatePerKg === 400 && pc.stockValue === 20000 && pc.total === 20000 &&
+      pc.stockRatePerKg === 400 && pc.stockValue === 20000 && pc.total === 0 &&
       noRate.stockRatePerKg === 0 && noRate.stockValue === 0 && noRate.total === 0;
     results.push({
       testName: 'Paisa Circle stock fallback: latest live rate 16,000/40 = 400/kg (void ignored); no rate = value 0',
       passed,
-      details: `Expected rate 400, stockValue 20000, no-rate value 0 -> Got rate ${pc.stockRatePerKg}, stockValue ${pc.stockValue}, no-rate ${noRate.stockRatePerKg}/${noRate.stockValue}`
+      details: `Expected rate 400, stockValue 20000, total 0 (stock excluded), no-rate value 0 -> Got rate ${pc.stockRatePerKg}, stockValue ${pc.stockValue}, total ${pc.total}, no-rate ${noRate.stockRatePerKg}/${noRate.stockValue}`
     });
   }
 
@@ -1676,12 +1677,12 @@ export function runAcceptanceTests() {
       bs.stockValue === 15000 && bs.totalAssets === 110000 &&
       bs.totalLiabilities === 38000 && bs.retainedEarnings === 52000 &&
       bs.totalLiabilitiesEquity === 110000 && bs.equationDifference === 0 &&
-      bs.paisaCircleTotal === 67000 && bs.netWorkingCapital === 57000 &&
+      bs.paisaCircleTotal === 52000 && bs.netWorkingCapital === 57000 &&
       bs.netWorkingCapital + bs.stockValue === bs.assetsMinusLiabilities;
     results.push({
-      testName: 'Phase D balance sheet: payable/receivable both sides, staff loan asset, A=L+E 110,000, paisa 67,000 / NWC 57,000 tie',
+      testName: 'Phase D balance sheet: payable/receivable both sides, staff loan asset, A=L+E 110,000, paisa 52,000 (ex-stock) / NWC 57,000 tie',
       passed,
-      details: `Expected A 110000 L 38000 RE 52000 -> Got A ${bs.totalAssets} L ${bs.totalLiabilities} RE ${bs.retainedEarnings} paisa ${bs.paisaCircleTotal} nwc ${bs.netWorkingCapital}`,
+      details: `Expected A 110000 L 38000 RE 52000 paisa 52000 -> Got A ${bs.totalAssets} L ${bs.totalLiabilities} RE ${bs.retainedEarnings} paisa ${bs.paisaCircleTotal} nwc ${bs.netWorkingCapital}`,
     });
   }
 
@@ -1920,6 +1921,104 @@ export function runAcceptanceTests() {
       testName: 'Renumber: renumberText rewrites embedded doc number in detail strings',
       passed,
       details: 'EN + Urdu detail rewritten; unrelated/empty untouched',
+    });
+  }
+
+  // =========================================================================
+  // CLIENT ROUND 2 (28 Dec 2026) — tests 67-70
+  // =========================================================================
+
+  // Test 67: PAISA CIRCLE WITHOUT STOCK — client's own corrected
+  // figures: نقد گلہ 146,900 + ادھار 1,178,850 − منڈی کو دینا ہے
+  // 388,539 = 937,211. Stock 165.5 kg on record must not enter.
+  {
+    const pc = computePaisaCircle({
+      accounts: [pcAcct('1010', 146900), pcAcct('1020', 0), pcAcct('1030', 0), pcAcct('1040', 0)],
+      parties: [pcParty('customer', 1178850), pcParty('supplier', 388539)],
+      inventory: [{ code: 'BR-LIVE', currentWeightKg: 165.5 }],
+      purchases: [{ purchaseDate: '2026-12-28', ratePer40kg: 13800 }],
+    });
+    const passed =
+      pc.cashInHand === 146900 && pc.receivables === 1178850 &&
+      pc.supplierPayables === 388539 && pc.stockValue > 0 &&
+      pc.total === 937211;
+    results.push({
+      testName: 'Paisa Circle client corrected figures: 146,900 + 1,178,850 - 388,539 = 937,211 (stock excluded)',
+      passed,
+      details: `Expected total 937211 -> Got total ${pc.total}, stockValue ${pc.stockValue}`,
+    });
+  }
+
+  // Test 68: BALANCE CORRECTION journals tie — cash 903,592 → 146,900
+  // (decrease: Dr 3010 / Cr 1010, 756,692), bank −585,900 → 0
+  // (increase: Dr 1020 / Cr 3010, 585,900), wallet already at target
+  // → no entry. Applying the specs lands exactly on targets and the
+  // net capital movement equals the net asset movement.
+  {
+    const accounts = [
+      { code: '1010', balance: 903592 }, { code: '1020', balance: -585900 },
+      { code: '1030', balance: 0 }, { code: '1040', balance: 0 },
+      { code: '3010', balance: 1000000 },
+    ];
+    const specs = buildBalanceCorrectionSpecs(accounts, { '1010': 146900, '1020': 0, '1030': 0 });
+    // Mirror App.applyAccountEffectsTo direction rules.
+    const bal: Record<string, number> = Object.fromEntries(accounts.map((a) => [a.code, a.balance]));
+    const dir = (code: string) => (code === '3010' ? -1 : 1);
+    for (const sp of specs) {
+      bal[sp.debitAccountCode] += dir(sp.debitAccountCode) * sp.amount;
+      bal[sp.creditAccountCode] -= dir(sp.creditAccountCode) * sp.amount;
+    }
+    const passed =
+      specs.length === 2 &&
+      specs[0].debitAccountCode === '3010' && specs[0].creditAccountCode === '1010' && specs[0].amount === 756692 &&
+      specs[1].debitAccountCode === '1020' && specs[1].creditAccountCode === '3010' && specs[1].amount === 585900 &&
+      bal['1010'] === 146900 && bal['1020'] === 0 &&
+      bal['3010'] === 1000000 - 756692 + 585900;
+    results.push({
+      testName: 'Balance correction: cash 903,592->146,900 and bank -585,900->0 via 3010 journals, lands on target',
+      passed,
+      details: `Expected 2 specs, 1010=146900, 1020=0, 3010=829208 -> Got ${specs.length} specs, 1010=${bal['1010']}, 1020=${bal['1020']}, 3010=${bal['3010']}`,
+    });
+  }
+
+  // Test 69: موری (capital add/withdraw) journals tie — add 200,000
+  // cash: Dr 1010 / Cr 3010; withdraw 50,000 bank: Dr 3010 / Cr 1020;
+  // invalid amount/account → null.
+  {
+    const add = buildCapitalMoveSpec('add', '1010', 200000);
+    const wd = buildCapitalMoveSpec('withdraw', '1020', 50000);
+    const passed =
+      add !== null && add.debitAccountCode === '1010' && add.creditAccountCode === '3010' &&
+      add.amount === 200000 && add.descriptionUrdu.includes('موری') &&
+      wd !== null && wd.debitAccountCode === '3010' && wd.creditAccountCode === '1020' &&
+      wd.amount === 50000 &&
+      buildCapitalMoveSpec('add', '1010', 0) === null &&
+      buildCapitalMoveSpec('add', '9999', 1000) === null;
+    results.push({
+      testName: 'Mori capital: add Dr cash/Cr 3010, withdraw Dr 3010/Cr bank, invalid rejected',
+      passed,
+      details: `add=${JSON.stringify(add)} wd=${JSON.stringify(wd)}`,
+    });
+  }
+
+  // Test 70: ROUTE SEQUENCE sort — numbered first ascending,
+  // unnumbered after alphabetical; duplicates keep alphabetical order.
+  {
+    const parties = [
+      { id: 'a', name: 'Zahid', urduName: '' },
+      { id: 'b', name: 'Bilal', urduName: '' },
+      { id: 'c', name: 'Aslam', urduName: '' },
+      { id: 'd', name: 'Raja', urduName: '' },
+      { id: 'e', name: 'Imran', urduName: '' },
+    ];
+    const sorted = sortPartiesBySequence(parties, { d: 1, b: 2, e: 2 });
+    const passed =
+      sorted.map((p) => p.id).join(',') === 'd,b,e,c,a' &&
+      sortPartiesBySequence(parties, {}).map((p) => p.id).join(',') === 'c,b,e,d,a';
+    results.push({
+      testName: 'Route sequence: numbered ascending first, unnumbered alphabetical after',
+      passed,
+      details: `Expected d,b,e,c,a -> Got ${sorted.map((p) => p.id).join(',')}`,
     });
   }
 

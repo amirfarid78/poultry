@@ -31,6 +31,7 @@ import {
 } from '../reports/PeriodSelector';
 import { downloadFile } from '../../utils/exportImport';
 import { nextDocNumber } from '../../utils/docNumbers';
+import { CapitalToolsModal, type CapitalToolTab } from '../common/CapitalToolsModal';
 import { 
   DollarSign, 
   Lock, 
@@ -109,6 +110,8 @@ interface AccountingViewProps {
   onUpdateAccounts: (accounts: AccountItem[]) => void;
   onAddGeneralEntry?: (entry: GeneralJournalEntry) => void;
   onDeleteGeneralEntry?: (entryId: string) => void;
+  onCorrectCashBankBalances?: (targets: Record<string, number>) => void;
+  onCapitalMove?: (kind: 'add' | 'withdraw', accountCode: string, amount: number) => void;
 }
 
 export const AccountingView: React.FC<AccountingViewProps> = ({
@@ -127,7 +130,9 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   onUpdateDayClosing,
   onUpdateAccounts,
   onAddGeneralEntry,
-  onDeleteGeneralEntry
+  onDeleteGeneralEntry,
+  onCorrectCashBankBalances,
+  onCapitalMove
 }) => {
   const isUrdu = language === 'ur';
   // "Today" in PKT — the business day the owner counts cash against.
@@ -172,6 +177,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   // Modal State for New General Journal Entry
   const [isJournalModalOpen, setIsJournalModalOpen] = useState(false);
+  const [capitalTool, setCapitalTool] = useState<CapitalToolTab | null>(null);
   const [jEntryDate, setJEntryDate] = useState<string>(todayStr);
   const [jDescUrdu, setJDescUrdu] = useState<string>('');
   const [jDescEn, setJDescEn] = useState<string>('');
@@ -582,6 +588,29 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
             <span>{isUrdu ? '+ نئی جنرل اینٹری درج کریں' : '+ Add Journal Entry'}</span>
           </button>
 
+          {currentRole === 'owner' && onCorrectCashBankBalances && onCapitalMove && (
+            <>
+              <button
+                onClick={() => setCapitalTool('correct')}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-md transition"
+              >
+                <span>{isUrdu ? 'نقد و بینک بیلنس درست کریں' : 'Correct Cash & Bank'}</span>
+              </button>
+              <button
+                onClick={() => setCapitalTool('add')}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-bold transition"
+              >
+                <span>{isUrdu ? 'سرمایہ شامل کریں (موری)' : 'Add Capital (Mori)'}</span>
+              </button>
+              <button
+                onClick={() => setCapitalTool('withdraw')}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-rose-50 border border-rose-300 text-rose-700 text-xs font-bold transition"
+              >
+                <span>{isUrdu ? 'سرمایہ نکالیں' : 'Withdraw Capital'}</span>
+              </button>
+            </>
+          )}
+
           <button
             onClick={() => window.print()}
             className="flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition"
@@ -598,6 +627,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
           <CheckCircle className="w-4 h-4" />
           <span>{closingNotice}</span>
         </div>
+      )}
+
+      {capitalTool && onCorrectCashBankBalances && onCapitalMove && (
+        <CapitalToolsModal
+          isOpen
+          onClose={() => setCapitalTool(null)}
+          accounts={accounts}
+          language={language}
+          initialTab={capitalTool}
+          onCorrectBalances={onCorrectCashBankBalances}
+          onCapitalMove={onCapitalMove}
+        />
       )}
 
       {/* TAB 1: UPGRADED ROZNAMCHA DAYBOOK (پاکستانی روایتی روزنامچہ) */}
@@ -1031,12 +1072,6 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
               <div className="flex justify-between"><span>{isUrdu ? 'سپلائرز کا ابتدائی دینا' : 'Supplier opening payables'}</span><span className="font-mono font-bold">{rs(opening.supplierOpeningPayables)}</span></div>
               <div className="flex justify-between"><span>{isUrdu ? 'سپلائرز سے ابتدائی لینا ہے' : 'Supplier opening receivable'}</span><span className="font-mono font-bold">{rs(opening.supplierOpeningAdvances)}</span></div>
               <div className="flex justify-between"><span>{isUrdu ? 'اسٹاک (سافٹ ویئر ریکارڈ کے مطابق)' : 'Stock (per software record)'}</span><span className="font-mono font-bold">{opening.stockKg.toLocaleString()} kg · {rs(opening.stockValue)}</span></div>
-              {Math.abs(opening.stockDifferenceKg) > 0.05 && (
-                <div className="flex justify-between text-amber-800 font-bold">
-                  <span>{isUrdu ? 'کاؤنٹر بمقابلہ دستاویزی اسٹاک فرق' : 'Counter vs derived stock difference'}</span>
-                  <span className="font-mono">{opening.stockDifferenceKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg</span>
-                </div>
-              )}
             </div>
             <div className="space-y-1.5">
               <div className="flex justify-between"><span>{isUrdu ? 'نقد+بینک+والٹ (1010–1040)' : 'Cash+bank+wallets (1010–1040)'}</span><span className="font-mono font-bold">{rsSigned(opening.cashBankWallets)}</span></div>
@@ -1524,17 +1559,6 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
                         ? ` @ ${rs(Math.round(bs.stockRatePerKg * 40))}/40kg (${isUrdu ? 'خریداری لاگت' : 'purchase cost'})`
                         : ` — ${isUrdu ? 'خریداری ریٹ ریکارڈ نہیں، مالیت 0' : 'no purchase cost on record, valued at 0'}`}
                       <span className="block">{isUrdu ? 'سافٹ ویئر ریکارڈ کے مطابق' : 'Per software record'}</span>
-                      {Math.abs(bs.stockDifferenceKg) > 0.05 && (
-                        <span className="block text-amber-700 font-bold">
-                          {isUrdu
-                            ? `دستاویزی اسٹاک ${bs.stockDerivedKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} کلو — فرق ${bs.stockDifferenceKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} کلو (غیر درج ابتدائی اسٹاک؟)`
-                            : `Derived stock ${bs.stockDerivedKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg — difference ${bs.stockDifferenceKg.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg (unrecorded opening stock?)`}
-                        </span>
-                      )}
-                      <span className="block">
-                        {isUrdu ? 'کھاتہ 1060 بیلنس' : 'COA 1060 balance'}: {rsSigned(bs.coaInventoryBalance)}
-                        {bs.coaInventoryBalance !== bs.stockValue && (isUrdu ? ' (خریداری پر 1060 ڈیبٹ نہیں ہوتا — ٹرائل بیلنس جانچ دیکھیں)' : ' (purchases never debit 1060 — see trial-balance checks)')}
-                      </span>
                     </span>
                   </span>
                   <span className="font-mono font-bold">{rsSigned(bs.stockValue)}</span>

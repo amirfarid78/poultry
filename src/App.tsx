@@ -22,7 +22,7 @@ import {
   AccountItem,
   ExpenseCategory,
 } from './types';
-import { todayPKT, formatPKR, isVoidReversalRow, CASH_ACCOUNT_FOR_MODE } from './utils/calculations';
+import { todayPKT, formatPKR, isVoidReversalRow, CASH_ACCOUNT_FOR_MODE, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, type CapitalJournalSpec } from './utils/calculations';
 import { journalPartyEffect } from './utils/reports';
 
 // Layout & View Components
@@ -1918,6 +1918,83 @@ function AppShell() {
     });
   };
 
+  // نقد و بینک بیلنس درستگی + سرمایہ (موری) — client, 28 Dec 2026.
+  // Each spec becomes a journal entry against مالک کا سرمایہ (3010)
+  // through handleAddGeneralEntry, so balances, trial balance,
+  // balance sheet and Paisa Circle all move together and sync.
+  const postCapitalSpecs = (specs: CapitalJournalSpec[]) => {
+    const s = stateRef.current;
+    const accountName = (code: string) =>
+      s.accounts.find((a) => a.code === code)?.name ?? code;
+    let numbers = s.generalEntries.map((g) => g.entryNumber);
+    for (const spec of specs) {
+      const entryNumber = nextDocNumber('JV', numbers, 200);
+      numbers = [...numbers, entryNumber];
+      handleAddGeneralEntry({
+        id: crypto.randomUUID(),
+        entryNumber,
+        entryDate: todayPKT(),
+        description: spec.description,
+        descriptionUrdu: spec.descriptionUrdu,
+        debitAccountCode: spec.debitAccountCode,
+        debitAccountName: accountName(spec.debitAccountCode),
+        creditAccountCode: spec.creditAccountCode,
+        creditAccountName: accountName(spec.creditAccountCode),
+        amount: spec.amount,
+        createdBy: 'Owner / مالک',
+        createdAt: new Date().toISOString(),
+      });
+    }
+  };
+
+  const handleCorrectCashBankBalances = (targets: Record<string, number>) => {
+    postCapitalSpecs(buildBalanceCorrectionSpecs(stateRef.current.accounts, targets));
+  };
+
+  const handleCapitalMove = (kind: 'add' | 'withdraw', accountCode: string, amount: number) => {
+    const spec = buildCapitalMoveSpec(kind, accountCode, amount);
+    if (spec) postCapitalSpecs([spec]);
+  };
+
+  // اسٹاک صفر کریں — owner sets BR-LIVE stock to zero (client,
+  // 28 Dec 2026: "ایک بار اس کو 0 کر لیں"). Quantity/count zeroed via
+  // the normal inventory update path (syncs); an audit journal
+  // (Dr 5040 / Cr 1060 at current stock value) records the write-off
+  // when there is a value to write off.
+  const handleZeroStock = () => {
+    const s = stateRef.current;
+    const broiler = s.inventory.find(
+      (inv) => inv.category === 'broiler' && (inv.code === 'BR-LIVE' || inv.id === 'inv-item-1')
+    );
+    if (!broiler || (broiler.currentWeightKg === 0 && broiler.currentCount === 0)) return;
+    const kg = broiler.currentWeightKg;
+    const latestRate = [...s.purchases]
+      .filter((p) => !p.isVoid && (p.ratePer40kg || 0) > 0)
+      .sort((a, b) => b.purchaseDate.localeCompare(a.purchaseDate))[0];
+    const value = latestRate ? Math.round((kg * latestRate.ratePer40kg) / 40) : 0;
+    handleUpdateInventory(
+      s.inventory.map((inv) =>
+        inv.id === broiler.id ? { ...inv, currentWeightKg: 0, currentCount: 0 } : inv
+      )
+    );
+    if (value > 0) {
+      handleAddGeneralEntry({
+        id: crypto.randomUUID(),
+        entryNumber: nextDocNumber('JV', s.generalEntries.map((g) => g.entryNumber), 200),
+        entryDate: todayPKT(),
+        description: `Stock zeroed: BR-LIVE ${kg} kg written off by owner`,
+        descriptionUrdu: `اسٹاک صفر ایڈجسٹمنٹ: ${kg} کلو مالک نے صفر کر دیا`,
+        debitAccountCode: '5040',
+        debitAccountName: 'Mortality & Weight Loss',
+        creditAccountCode: '1060',
+        creditAccountName: 'Live Birds Farm Inventory',
+        amount: value,
+        createdBy: 'Owner / مالک',
+        createdAt: new Date().toISOString(),
+      });
+    }
+  };
+
   // P0-4(e): Chart of Accounts opening-balance editor (AccountingView).
   const handleUpdateAccounts = (updatedAccounts: AccountItem[]) => {
     setAppState((prev) => ({ ...prev, accounts: updatedAccounts }));
@@ -2146,6 +2223,8 @@ function AppShell() {
               setReceiptPreselectedPartyId(partyId);
               setIsReceiptModalOpen(true);
             }}
+            onCorrectCashBankBalances={handleCorrectCashBankBalances}
+            onCapitalMove={handleCapitalMove}
           />
         )}
 
@@ -2369,6 +2448,7 @@ function AppShell() {
             language={appState.language}
             onUpdateInventory={handleUpdateInventory}
             onRecordMortality={handleRecordMortality}
+            onZeroStock={handleZeroStock}
           />
         )}
 
@@ -2388,6 +2468,8 @@ function AppShell() {
             onAddGeneralEntry={handleAddGeneralEntry}
             onDeleteGeneralEntry={handleDeleteGeneralEntry}
             onUpdateAccounts={handleUpdateAccounts}
+            onCorrectCashBankBalances={handleCorrectCashBankBalances}
+            onCapitalMove={handleCapitalMove}
             inventory={appState.inventory}
             employees={appState.employees}
           />

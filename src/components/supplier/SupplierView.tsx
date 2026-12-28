@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Party, Purchase, LedgerEntry, UserRole } from '../../types';
-import { formatPKR, isVoidReversalRow } from '../../utils/calculations';
+import { formatPKR, isVoidReversalRow, sortPartiesBySequence } from '../../utils/calculations';
+import { loadPartySequence } from '../../lib/partySequence';
 import { nextDocNumber } from '../../utils/docNumbers';
 import { PartyModal } from '../common/PartyModal';
 import { LedgerFilterBar } from '../ledger/LedgerFilterBar';
@@ -48,7 +49,7 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
   // PKT calendar date (YYYY-MM-DD), not UTC.
   const todayPKT = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  const suppliers = parties.filter((p) => p.partyType === 'supplier');
+  const suppliers = sortPartiesBySequence(parties.filter((p) => p.partyType === 'supplier'), loadPartySequence());
   const canEditLedger = currentRole === 'owner' || currentRole === 'manager' || currentRole === 'accountant';
   // Purchase voids use the same roles as the void_purchase() RPC.
   const canDeletePurchase = currentRole === 'owner' || currentRole === 'manager' || currentRole === 'accountant';
