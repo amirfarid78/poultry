@@ -109,7 +109,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [activeReportTab, setActiveReportTab] = useState<'sales' | 'customers' | 'margin' | 'stock'>('sales');
   const [capitalTool, setCapitalTool] = useState<CapitalToolTab | null>(null);
 
-  const customers = sortPartiesBySequence(parties.filter((p) => p.partyType === 'customer'), loadPartySequence());
+  const partySeq = loadPartySequence();
+  const customers = sortPartiesBySequence(parties.filter((p) => p.partyType === 'customer'), partySeq);
   const totalReceivables = customers.reduce((sum, c) => sum + Math.max(0, c.currentBalance), 0);
   const totalAdvances = customers.reduce((sum, c) => sum + Math.abs(Math.min(0, c.currentBalance)), 0);
 
@@ -1310,7 +1311,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {topDebtors.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50 transition">
                     <td className="p-2.5 font-semibold text-slate-900">
-                      <div>{c.urduName || c.name}</div>
+                      <div>{partySeq[c.id] ? <span className="inline-flex items-center justify-center min-w-5 h-5 px-1 mr-1 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-black">{partySeq[c.id]}</span> : null}{c.urduName || c.name}</div>
                       <div className="text-[10px] text-slate-400">{c.city} - {c.address}</div>
                     </td>
                     <td className="p-2.5 font-mono text-slate-600">{c.phone}</td>
@@ -1473,6 +1474,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {customers.map((c) => (
                     <tr key={c.id} className="hover:bg-slate-50">
                       <td className="p-3 font-semibold text-slate-900">
+                        {partySeq[c.id] ? <span className="inline-flex items-center justify-center min-w-5 h-5 px-1 mr-1 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-black">{partySeq[c.id]}</span> : null}
                         {c.urduName ? `${c.urduName} (${c.name})` : c.name}
                       </td>
                       <td className="p-3 font-mono text-slate-600">{c.phone}</td>

@@ -1147,3 +1147,92 @@ export function sortPartiesBySequence<T extends { id: string; name: string; urdu
     return (a.urduName || a.name).localeCompare(b.urduName || b.name, 'ur');
   });
 }
+
+/**
+ * Numeric input text normalizer (client screenshot 31 Dec 2026: the
+ * purchase weight field showed "01001" — typed 1001 after the default
+ * 0 stuck as a prefix). Strips leading zeros while typing, keeps a
+ * single decimal point ("0." stays so 0.5 can be typed), allows empty
+ * while typing, optional leading minus for adjustment fields.
+ */
+export function normalizeNumericInput(
+  raw: string,
+  opts: { allowDecimal?: boolean; allowNegative?: boolean } = {}
+): string {
+  const allowDecimal = opts.allowDecimal !== false;
+  let s = String(raw ?? '').replace(/,/g, '').trim();
+  let sign = '';
+  if (opts.allowNegative && s.startsWith('-')) {
+    sign = '-';
+    s = s.slice(1);
+  }
+  s = s.replace(allowDecimal ? /[^0-9.]/g : /[^0-9]/g, '');
+  if (allowDecimal) {
+    const firstDot = s.indexOf('.');
+    if (firstDot !== -1) s = s.slice(0, firstDot + 1) + s.slice(firstDot + 1).replace(/\./g, '');
+  }
+  if (s === '' || s === '.') return sign + s;
+  const [intPart, decPart] = s.split('.');
+  const intNorm = intPart.replace(/^0+(?=\d)/, '');
+  const intOut = intNorm === '' ? '0' : intNorm;
+  return sign + intOut + (decPart !== undefined ? `.${decPart}` : '');
+}
+
+export type RoundFigureKind =
+  | 'discount_received' // supplier paid less — رعایت ملی
+  | 'extra_paid' // supplier paid more — اضافی ادائیگی
+  | 'discount_given' // customer paid less — رعایت دی
+  | 'extra_received'; // customer paid more — اضافی وصولی
+
+export interface RoundFigureResult {
+  /** balance − amount: what would remain without adjustment. */
+  difference: number;
+  /** balance − amount − adjustment. */
+  finalBalance: number;
+  /** Journal leg for the adjustment (null when adjustment is 0). */
+  journal: { debitAccountCode: string; creditAccountCode: string; amount: number; kind: RoundFigureKind } | null;
+}
+
+/**
+ * Round-figure settlement (client, 31 Dec 2026): payable 365,365 paid
+ * as round 365,000 — the 365 difference is written off so the khata
+ * closes at exactly 0. Cash/bank moves only the actual amount (the
+ * receipt owns that); the adjustment posts by journal against the
+ * party control account (2010 supplier / 1050 customer) and 5060
+ * دیگر کاروباری اخراجات (credit = رعایت ملی/اضافی وصولی income side,
+ * debit = رعایت دی/اضافی ادائیگی expense side). Adjustment sign:
+ * positive writes off a remaining balance, negative absorbs an
+ * overpayment. Default adjustment = difference (final balance 0);
+ * the client can edit it up/down (اوپر نیچے خانہ).
+ */
+export function computeRoundFigure(
+  partyType: 'customer' | 'supplier',
+  balance: number,
+  amount: number,
+  adjustment: number
+): RoundFigureResult {
+  const bal = Math.round(balance || 0);
+  const amt = Math.round(amount || 0);
+  const adj = Math.round(adjustment || 0);
+  const difference = bal - amt;
+  const finalBalance = difference - adj;
+  if (adj === 0) return { difference, finalBalance, journal: null };
+  const control = partyType === 'supplier' ? '2010' : '1050';
+  // adj > 0: balance must fall by adj more -> supplier Dr 2010 /
+  // customer Cr 1050. adj < 0: balance rises back by |adj|.
+  const balanceDown = adj > 0;
+  const debitAccountCode =
+    partyType === 'supplier'
+      ? balanceDown ? control : '5060'
+      : balanceDown ? '5060' : control;
+  const creditAccountCode = debitAccountCode === control ? '5060' : control;
+  const kind: RoundFigureKind =
+    partyType === 'supplier'
+      ? balanceDown ? 'discount_received' : 'extra_paid'
+      : balanceDown ? 'discount_given' : 'extra_received';
+  return {
+    difference,
+    finalBalance,
+    journal: { debitAccountCode, creditAccountCode, amount: Math.abs(adj), kind },
+  };
+}

@@ -22,7 +22,7 @@ import {
   AccountItem,
   ExpenseCategory,
 } from './types';
-import { todayPKT, formatPKR, isVoidReversalRow, CASH_ACCOUNT_FOR_MODE, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, type CapitalJournalSpec } from './utils/calculations';
+import { todayPKT, formatPKR, isVoidReversalRow, CASH_ACCOUNT_FOR_MODE, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, computeRoundFigure, type CapitalJournalSpec } from './utils/calculations';
 import { journalPartyEffect } from './utils/reports';
 
 // Layout & View Components
@@ -1166,18 +1166,60 @@ function AppShell() {
   };
 
   // 2. SAVE PAYMENT-ONLY RECEIPT VOUCHER
-  const handleSaveReceipt = (receipt: ReceiptVoucher) => {
+  const handleSaveReceipt = (receipt: ReceiptVoucher, roundAdjustment?: number) => {
     receipt = withUuid(receipt);
+    // Round-figure فرق (client, 31 Dec 2026): cash/bank moves only the
+    // actual amount (receipt legs); the difference posts in the SAME
+    // state update as a journal against 2010/1050 vs 5060 so account
+    // balances never overwrite each other. Party final balance =
+    // receipt.newBalance − adjustment (0 on a full round settlement).
+    const adj = Math.round(roundAdjustment || 0);
+    const round = adj !== 0
+      ? computeRoundFigure(receipt.partyType, receipt.previousBalance, receipt.amount, adj)
+      : null;
+    const party = stateRef.current.parties.find((p) => p.id === receipt.partyId);
+    const partyName = party?.urduName || party?.name || '';
+    const kindUrdu = round?.journal?.kind === 'discount_received'
+      ? 'رعایت ملی'
+      : round?.journal?.kind === 'extra_paid'
+        ? 'اضافی ادائیگی'
+        : round?.journal?.kind === 'discount_given'
+          ? 'رعایت دی'
+          : 'اضافی وصولی';
+    const roundEntry: GeneralJournalEntry | null = round?.journal
+      ? {
+          id: crypto.randomUUID(),
+          entryNumber: nextDocNumber('JV', stateRef.current.generalEntries.map((g) => g.entryNumber), 200),
+          entryDate: receipt.receiptDate,
+          description: `Round-figure difference — ${party?.name || ''} (${receipt.receiptNumber})`,
+          descriptionUrdu: `راؤنڈ فگر فرق (${kindUrdu}) — ${partyName}`,
+          debitAccountCode: round.journal.debitAccountCode,
+          debitAccountName: stateRef.current.accounts.find((a) => a.code === round.journal!.debitAccountCode)?.name ?? round.journal.debitAccountCode,
+          creditAccountCode: round.journal.creditAccountCode,
+          creditAccountName: stateRef.current.accounts.find((a) => a.code === round.journal!.creditAccountCode)?.name ?? round.journal.creditAccountCode,
+          amount: round.journal.amount,
+          partyId: receipt.partyId,
+          createdBy: 'Owner / مالک',
+          createdAt: new Date().toISOString(),
+        }
+      : null;
+    const effects = receiptAccountEffects(receipt);
+    if (roundEntry) {
+      effects.push(
+        { code: roundEntry.debitAccountCode, debit: roundEntry.amount, credit: 0 },
+        { code: roundEntry.creditAccountCode, debit: 0, credit: roundEntry.amount }
+      );
+    }
     const { accounts, touched } = applyAccountEffectsTo(
       stateRef.current.accounts,
-      receiptAccountEffects(receipt)
+      effects
     );
     setAppState((prev) => {
       const updatedParties = prev.parties.map((p) => {
         if (p.id === receipt.partyId) {
           return {
             ...p,
-            currentBalance: receipt.newBalance
+            currentBalance: receipt.newBalance - adj
           };
         }
         return p;
@@ -1210,11 +1252,36 @@ function AppShell() {
         totalCollections: receipt.partyType === 'customer' ? prev.dayClosing.totalCollections + receipt.amount : prev.dayClosing.totalCollections
       };
 
+      const roundLedgerEntry: LedgerEntry | null = roundEntry && round?.journal
+        ? {
+            id: `led-jv-${Date.now()}`,
+            partyId: receipt.partyId,
+            partyType: receipt.partyType,
+            entryDate: receipt.receiptDate,
+            detail: roundEntry.description,
+            detailUrdu: roundEntry.descriptionUrdu,
+            folioNo: roundEntry.entryNumber,
+            // Khata row mirrors journalPartyEffect: balance falls by
+            // adj>0 (credit row), rises back by |adj| (debit row).
+            debit: adj < 0 ? Math.abs(adj) : 0,
+            credit: adj > 0 ? adj : 0,
+            runningBalance: receipt.newBalance - adj,
+            refType: 'journal',
+            refId: roundEntry.id,
+            createdAt: new Date().toISOString(),
+          }
+        : null;
+
       return {
         ...prev,
         parties: updatedParties,
         receipts: [...prev.receipts, receipt],
-        ledgerEntries: [...prev.ledgerEntries, newLedgerEntry],
+        ledgerEntries: roundLedgerEntry
+          ? [...prev.ledgerEntries, newLedgerEntry, roundLedgerEntry]
+          : [...prev.ledgerEntries, newLedgerEntry],
+        generalEntries: roundEntry
+          ? [roundEntry, ...(prev.generalEntries || [])]
+          : prev.generalEntries,
         dayClosing: updatedDayClosing,
         accounts,
       };
@@ -1226,6 +1293,18 @@ function AppShell() {
       partyName: stateRef.current.parties.find((p) => p.id === receipt.partyId)?.name,
     });
     for (const a of touched) void persist('upsert', 'chart_of_accounts', a);
+    if (roundEntry) {
+      void persist('insert', 'journal_entries', { entry: roundEntry });
+      // Receipt trigger moves server balance by amount only; persist
+      // the final balance so the فرق leg survives refresh/other device
+      // (same pattern as handleAddGeneralEntry's party persist).
+      if (party) {
+        persistIfUuid('update', 'parties', {
+          ...party,
+          currentBalance: receipt.newBalance - adj,
+        });
+      }
+    }
   };
 
   // 2b. DELETE (VOID) A PAYMENT VOUCHER — mirrors void_receipt(): marks the

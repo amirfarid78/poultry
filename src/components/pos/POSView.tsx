@@ -16,6 +16,7 @@ import {
   sortPartiesBySequence,
 } from '../../utils/calculations';
 import { loadPartySequence } from '../../lib/partySequence';
+import { NumInput } from '../common/NumInput';
 import { nextDocNumber } from '../../utils/docNumbers';
 import { generateInvoicePDF, brandingFromSettings, loadLogoDataUrl } from '../../utils/pdfGenerator';
 import { useBusiness } from '../../context/BusinessContext';
@@ -1097,12 +1098,11 @@ export const POSView: React.FC<POSViewProps> = ({
               </div>
               <div className="relative">
                 <span className="absolute left-3 top-2 text-slate-400 text-xs font-bold">Rs</span>
-                <input
+                <NumInput
                   ref={inputRefs.mandiRate}
-                  type="number"
-                  value={mandiRate || ''}
-                  onChange={(e) => setMandiRate(parseFloat(e.target.value) || 0)}
-                  onWheel={(e) => e.currentTarget.blur()}
+                  value={mandiRate}
+                  onValueChange={setMandiRate}
+                  blurOnWheel
                   className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 font-mono focus:ring-2 focus:ring-emerald-500"
                   placeholder="12000"
                 />
@@ -1130,12 +1130,11 @@ export const POSView: React.FC<POSViewProps> = ({
               </div>
               <div className="relative">
                 <span className="absolute left-3 top-2 text-slate-400 text-xs font-bold">Rs</span>
-                <input
+                <NumInput
                   ref={inputRefs.saleRate}
-                  type="number"
-                  value={saleRate || ''}
-                  onChange={(e) => { saleRateEditedRef.current = true; setSaleRate(parseFloat(e.target.value) || 0); }}
-                  onWheel={(e) => e.currentTarget.blur()}
+                  value={saleRate}
+                  onValueChange={(n) => { saleRateEditedRef.current = true; setSaleRate(n); }}
+                  blurOnWheel
                   className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 font-mono focus:ring-2 focus:ring-emerald-500"
                   placeholder="12200"
                 />
@@ -1212,25 +1211,23 @@ export const POSView: React.FC<POSViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
-                <input
+                <NumInput
                   ref={inputRefs.weightKg}
-                  type="number"
-                  step="0.5"
-                  value={weightKg || ''}
-                  onChange={(e) => handleWeightChange(parseFloat(e.target.value) || 0)}
-                  onWheel={(e) => e.currentTarget.blur()}
+                  value={weightKg}
+                  onValueChange={handleWeightChange}
+                  blurOnWheel
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-base font-black text-slate-900 font-mono focus:ring-2 focus:ring-emerald-500"
                   placeholder="0"
                 />
               </div>
 
               <div>
-                <input
+                <NumInput
                   ref={inputRefs.birdCount}
-                  type="number"
-                  value={birdCount || ''}
-                  onChange={(e) => setBirdCount(parseInt(e.target.value) || 0)}
-                  onWheel={(e) => e.currentTarget.blur()}
+                  value={birdCount}
+                  onValueChange={(n) => setBirdCount(Math.round(n))}
+                  integer
+                  blurOnWheel
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 font-mono"
                   placeholder={isUrdu ? 'تعداد پرندے (40)' : 'Birds Count (40)'}
                 />
@@ -1279,12 +1276,11 @@ export const POSView: React.FC<POSViewProps> = ({
               </div>
               <div className="relative">
                 <span className="absolute left-3 top-2 text-slate-400 text-xs font-bold">Rs</span>
-                <input
+                <NumInput
                   ref={inputRefs.receivedCash}
-                  type="number"
-                  value={receivedCash || ''}
-                  onChange={(e) => setReceivedCash(parseFloat(e.target.value) || 0)}
-                  onWheel={(e) => e.currentTarget.blur()}
+                  value={receivedCash}
+                  onValueChange={setReceivedCash}
+                  blurOnWheel
                   className="w-full pl-9 pr-3 py-2 rounded-xl border border-emerald-300 text-base font-black text-emerald-900 font-mono focus:ring-2 focus:ring-emerald-500 bg-white"
                   placeholder="20000"
                 />
@@ -1342,12 +1338,11 @@ export const POSView: React.FC<POSViewProps> = ({
               </div>
               <div className="relative">
                 <span className="absolute left-3 top-2 text-slate-400 text-xs font-bold">Rs</span>
-                <input
+                <NumInput
                   ref={inputRefs.receivedAC}
-                  type="number"
-                  value={receivedAC || ''}
-                  onChange={(e) => setReceivedAC(parseFloat(e.target.value) || 0)}
-                  onWheel={(e) => e.currentTarget.blur()}
+                  value={receivedAC}
+                  onValueChange={setReceivedAC}
+                  blurOnWheel
                   className="w-full pl-9 pr-3 py-2 rounded-xl border border-blue-300 text-base font-black text-blue-900 font-mono focus:ring-2 focus:ring-emerald-500 bg-white"
                   placeholder="0"
                 />
@@ -1401,11 +1396,10 @@ export const POSView: React.FC<POSViewProps> = ({
                 />
                 <div className="relative w-32">
                   <span className="absolute left-2.5 top-1.5 text-slate-400 text-[11px] font-bold">Rs</span>
-                  <input
-                    type="number"
-                    value={c.amount || ''}
-                    onChange={(e) => updateCharge(c.id, { amount: parseFloat(e.target.value) || 0 })}
-                    onWheel={(e) => e.currentTarget.blur()}
+                  <NumInput
+                    value={c.amount}
+                    onValueChange={(n) => updateCharge(c.id, { amount: n })}
+                    blurOnWheel
                     placeholder="0"
                     className="w-full pl-8 pr-2 py-1.5 rounded-xl border border-amber-300 text-xs font-bold text-slate-900 font-mono bg-white focus:ring-2 focus:ring-amber-400"
                   />
@@ -1460,12 +1454,11 @@ export const POSView: React.FC<POSViewProps> = ({
             </div>
             <div className="relative">
               <span className="absolute left-3 top-2 text-slate-400 text-xs font-bold">Rs</span>
-              <input
+              <NumInput
                 ref={inputRefs.discount}
-                type="number"
-                value={discountAmount || ''}
-                onChange={(e) => setDiscountAmount(Math.max(0, parseFloat(e.target.value) || 0))}
-                onWheel={(e) => e.currentTarget.blur()}
+                value={discountAmount}
+                onValueChange={(n) => setDiscountAmount(Math.max(0, n))}
+                blurOnWheel
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-rose-300 text-base font-black text-rose-900 font-mono focus:ring-2 focus:ring-rose-500 bg-white"
                 placeholder="0"
               />

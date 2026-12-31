@@ -1,4 +1,4 @@
-import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl, buildLast7DaysKhataLines } from './calculations';
+import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl, buildLast7DaysKhataLines, normalizeNumericInput, computeRoundFigure } from './calculations';
 import { sortReminders, dueReminderCount, relativeDueLabel, type Reminder } from './reminders';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
 import { parseDocNumber, nextFreeDocNumber, isDocNumberCollision, renumberText } from './docNumbers';
@@ -2072,6 +2072,57 @@ export function runAcceptanceTests() {
       testName: 'Reminders: overdue>today>upcoming>no-date>done, badge count, Urdu labels',
       passed,
       details: `sorted=${sorted} count=${dueReminderCount(list, '2026-12-31')}`,
+    });
+  }
+
+  // Test 73: leading-zero numeric input (client screenshot "01001").
+  {
+    const passed =
+      normalizeNumericInput('01001') === '1001' &&
+      normalizeNumericInput('0') === '0' &&
+      normalizeNumericInput('') === '' &&
+      normalizeNumericInput('0.') === '0.' &&
+      normalizeNumericInput('0.5') === '0.5' &&
+      normalizeNumericInput('007.50') === '7.50' &&
+      normalizeNumericInput('1,46,900') === '146900' &&
+      normalizeNumericInput('-0365', { allowNegative: true }) === '-365' &&
+      normalizeNumericInput('12.5', { allowDecimal: false }) === '125';
+    results.push({
+      testName: 'Numeric input: leading zero stripped, 0.5/empty/negative kept',
+      passed,
+      details: `01001->${normalizeNumericInput('01001')}`,
+    });
+  }
+
+  // Test 74: round-figure settlement both directions, both party types.
+  {
+    // Supplier payable 365,365 paid round 365,000 -> فرق 365 رعایت ملی, balance 0.
+    const supLess = computeRoundFigure('supplier', 365365, 365000, 365);
+    // Supplier payable 365,365 paid 366,000 -> adjustment -635 اضافی ادائیگی, balance 0.
+    const supMore = computeRoundFigure('supplier', 365365, 366000, -635);
+    // Customer receivable 215,600 received 215,000 -> 600 رعایت دی, balance 0.
+    const custLess = computeRoundFigure('customer', 215600, 215000, 600);
+    // Customer paid extra: 215,600 received 216,000 -> -400, balance 0.
+    const custMore = computeRoundFigure('customer', 215600, 216000, -400);
+    // Partial adjustment leaves remainder; zero adjustment posts nothing.
+    const partial = computeRoundFigure('supplier', 10000, 9000, 400);
+    const none = computeRoundFigure('supplier', 10000, 9000, 0);
+    const passed =
+      supLess.difference === 365 && supLess.finalBalance === 0 &&
+      supLess.journal?.debitAccountCode === '2010' && supLess.journal?.creditAccountCode === '5060' &&
+      supLess.journal?.amount === 365 && supLess.journal?.kind === 'discount_received' &&
+      supMore.finalBalance === 0 && supMore.journal?.debitAccountCode === '5060' &&
+      supMore.journal?.creditAccountCode === '2010' && supMore.journal?.amount === 635 &&
+      supMore.journal?.kind === 'extra_paid' &&
+      custLess.finalBalance === 0 && custLess.journal?.debitAccountCode === '5060' &&
+      custLess.journal?.creditAccountCode === '1050' && custLess.journal?.kind === 'discount_given' &&
+      custMore.finalBalance === 0 && custMore.journal?.debitAccountCode === '1050' &&
+      custMore.journal?.creditAccountCode === '5060' && custMore.journal?.kind === 'extra_received' &&
+      partial.finalBalance === 600 && none.journal === null && none.finalBalance === 1000;
+    results.push({
+      testName: 'Round figure: supplier/customer, paid less/more, journal legs + final 0',
+      passed,
+      details: `supLess=${JSON.stringify(supLess.journal)} supMore=${JSON.stringify(supMore.journal)}`,
     });
   }
 

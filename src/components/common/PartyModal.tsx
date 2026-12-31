@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Party, PartyType } from '../../types';
 import { User, Building2, Phone, MapPin, Scale, CreditCard, X, Check, Shield, ListOrdered } from 'lucide-react';
 import { getPartySequence, setPartySequence } from '../../lib/partySequence';
+import { NumInput } from './NumInput';
+import { normalizeNumericInput } from '../../utils/calculations';
 
 interface PartyModalProps {
   isOpen: boolean;
@@ -300,11 +302,10 @@ export const PartyModal: React.FC<PartyModalProps> = ({
 
               <div className="relative">
                 <span className="absolute left-3 top-2 font-bold text-slate-400">Rs</span>
-                <input
-                  type="number"
-                  min="0"
+                <NumInput
                   value={openingBalance}
-                  onChange={(e) => setOpeningBalance(parseFloat(e.target.value) || 0)}
+                  onValueChange={setOpeningBalance}
+                  placeholder="0"
                   className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-300 font-mono text-sm font-bold text-slate-900 bg-white"
                 />
               </div>
@@ -327,10 +328,10 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                 <Shield className="w-3 h-3 text-slate-500" />
                 <span>{isUrdu ? 'ادھار کی حد (Credit Limit Rs):' : 'Credit Limit (Rs):'}</span>
               </label>
-              <input
-                type="number"
+              <NumInput
                 value={creditLimit}
-                onChange={(e) => setCreditLimit(parseFloat(e.target.value) || 0)}
+                onValueChange={setCreditLimit}
+                placeholder="0"
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-slate-800"
               />
             </div>
@@ -339,10 +340,10 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                 <Scale className="w-3 h-3 text-slate-500" />
                 <span>{isUrdu ? 'معمول کا لاٹ وزن (Default Kilo):' : 'Default Lot Weight (Kg):'}</span>
               </label>
-              <input
-                type="number"
+              <NumInput
                 value={defaultKilo}
-                onChange={(e) => setDefaultKilo(parseFloat(e.target.value) || 80)}
+                onValueChange={(n) => setDefaultKilo(n || 80)}
+                placeholder="80"
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-slate-800"
               />
             </div>
@@ -352,13 +353,14 @@ export const PartyModal: React.FC<PartyModalProps> = ({
           <div>
             <label className="block font-bold text-slate-700 mb-1 flex items-center gap-1">
               <ListOrdered className="w-3 h-3 text-slate-500" />
-              <span>{isUrdu ? 'روٹ نمبر (ترتیب):' : 'Route Sequence Number:'}</span>
+              <span>{isUrdu ? 'ترتیب نمبر (روٹ):' : 'Sequence Number (Route):'}</span>
             </label>
             <input
-              type="number"
-              min={1}
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
               value={routeSeq}
-              onChange={(e) => setRouteSeq(e.target.value)}
+              onChange={(e) => setRouteSeq(normalizeNumericInput(e.target.value, { allowDecimal: false }))}
               placeholder={isUrdu ? 'مثال: 1، 2، 3 — خالی چھوڑیں تو آخر میں آئے گا' : 'e.g. 1, 2, 3 — blank goes last'}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-slate-800"
             />

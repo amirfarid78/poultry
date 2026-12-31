@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Party, ReceiptVoucher, Invoice, LedgerEntry, UserRole } from '../../types';
-import { formatPKR, generateLedgerWhatsAppUrl, isVoidReversalRow } from '../../utils/calculations';
+import { formatPKR, generateLedgerWhatsAppUrl, isVoidReversalRow, sortPartiesBySequence } from '../../utils/calculations';
+import { loadPartySequence } from '../../lib/partySequence';
 import { useBusiness } from '../../context/BusinessContext';
 import { 
   FileSpreadsheet, 
@@ -178,10 +179,15 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
   }, [dailyRecoveries, searchQuery]);
 
   // Customers with pending balance (مارکیٹ ادھار وصولی لسٹ)
+  const partySeq = loadPartySequence();
   const pendingCustomers = useMemo(() => {
-    return parties
-      .filter(p => p.partyType === 'customer' && p.currentBalance > 0)
-      .sort((a, b) => b.currentBalance - a.currentBalance);
+    // Route order (ترتیب نمبر) so اگرائی follows the shop line;
+    // unnumbered customers last, alphabetical.
+    return sortPartiesBySequence(
+      parties.filter(p => p.partyType === 'customer' && p.currentBalance > 0),
+      partySeq
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parties]);
 
   // Aggregate metrics — cash vs bank split per row, so a mixed cash+bank
@@ -584,6 +590,7 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <h4 className="font-extrabold text-sm text-slate-900">
+                        {partySeq[c.id] ? <span className="inline-flex items-center justify-center min-w-5 h-5 px-1 mr-1 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-black">{partySeq[c.id]}</span> : null}
                         {c.urduName || c.name}
                       </h4>
                       {c.urduName && <p className="text-[11px] text-slate-500">{c.name}</p>}

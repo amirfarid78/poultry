@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Party, LedgerEntry, Invoice, UserRole } from '../../types';
 import { formatPKR, generateLedgerWhatsAppUrl, isVoidReversalRow, computeAgingBuckets, todayPKT, sortPartiesBySequence, type AgingBuckets } from '../../utils/calculations';
-import { loadPartySequence } from '../../lib/partySequence';
+import { loadPartySequence, setPartySequence, PARTY_SEQUENCE_EVENT } from '../../lib/partySequence';
+import { normalizeNumericInput } from '../../utils/calculations';
 import { downloadFile } from '../../utils/exportImport';
 import { generateLedgerPDF, brandingFromSettings, loadLogoDataUrl } from '../../utils/pdfGenerator';
 import { useBusiness } from '../../context/BusinessContext';
@@ -55,7 +56,12 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
 }) => {
   const isUrdu = language === 'ur';
   const { settings: biz } = useBusiness();
-  const partySeq = loadPartySequence();
+  const [partySeq, setPartySeq] = useState<Record<string, number>>(() => loadPartySequence());
+  useEffect(() => {
+    const refresh = () => setPartySeq(loadPartySequence());
+    window.addEventListener(PARTY_SEQUENCE_EVENT, refresh);
+    return () => window.removeEventListener(PARTY_SEQUENCE_EVENT, refresh);
+  }, []);
   const customers = sortPartiesBySequence(parties.filter((p) => p.partyType === 'customer'), partySeq);
   const canEditLedger = currentRole === 'owner' || currentRole === 'manager' || currentRole === 'accountant';
 
@@ -322,6 +328,26 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
             )}
           </div>
           <div className="flex items-center gap-1.5">
+            {selectedCustomer && (
+              <span className="flex items-center gap-1 shrink-0" title={isUrdu ? 'ترتیب نمبر (روٹ) — اسی فون پر محفوظ' : 'Sequence number (route) — saved on this device'}>
+                <span className="text-[11px] font-black text-emerald-800 whitespace-nowrap">
+                  {isUrdu ? 'ترتیب نمبر:' : 'Seq:'}
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
+                  value={partySeq[selectedCustomer.id] ?? ''}
+                  placeholder="—"
+                  onChange={(e) => {
+                    const v = normalizeNumericInput(e.target.value, { allowDecimal: false });
+                    const n = parseInt(v, 10);
+                    setPartySequence(selectedCustomer.id, Number.isFinite(n) && n > 0 ? n : null);
+                  }}
+                  className="w-14 px-2 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-black text-emerald-900 text-center focus:ring-2 focus:ring-emerald-500"
+                />
+              </span>
+            )}
             <select
               value={selectedCustomerId}
               onChange={(e) => setSelectedCustomerId(e.target.value)}

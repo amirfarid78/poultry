@@ -4,6 +4,7 @@ import { formatPKR, isVoidReversalRow, sortPartiesBySequence } from '../../utils
 import { loadPartySequence } from '../../lib/partySequence';
 import { nextDocNumber } from '../../utils/docNumbers';
 import { PartyModal } from '../common/PartyModal';
+import { NumInput } from '../common/NumInput';
 import { LedgerFilterBar } from '../ledger/LedgerFilterBar';
 import { LedgerPrintModal } from '../ledger/LedgerPrintModal';
 import { LedgerEntryEditModal, LedgerEditPatch } from '../ledger/LedgerEntryEditModal';
@@ -49,7 +50,8 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
   // PKT calendar date (YYYY-MM-DD), not UTC.
   const todayPKT = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  const suppliers = sortPartiesBySequence(parties.filter((p) => p.partyType === 'supplier'), loadPartySequence());
+  const partySeq = loadPartySequence();
+  const suppliers = sortPartiesBySequence(parties.filter((p) => p.partyType === 'supplier'), partySeq);
   const canEditLedger = currentRole === 'owner' || currentRole === 'manager' || currentRole === 'accountant';
   // Purchase voids use the same roles as the void_purchase() RPC.
   const canDeletePurchase = currentRole === 'owner' || currentRole === 'manager' || currentRole === 'accountant';
@@ -160,7 +162,7 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
           </button>
 
           <button
-            onClick={() => setShowAddPurchaseModal(true)}
+            onClick={() => { setPurchaseWeight(0); setBirdCount(0); setMortalityKg(0); setPaidCash(0); setPaidBank(0); setPurchaseRate(todayMandiRate || 0); setShowAddPurchaseModal(true); }}
             className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md transition"
           >
             <Plus className="w-4 h-4" />
@@ -228,7 +230,7 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
           >
             {suppliers.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.urduName ? `${s.urduName} (${s.name})` : s.name} — Owed: Rs {s.currentBalance.toLocaleString()}
+                {partySeq[s.id] ? `${partySeq[s.id]}. ` : ''}{s.urduName ? `${s.urduName} (${s.name})` : s.name} — Owed: Rs {s.currentBalance.toLocaleString()}
               </option>
             ))}
           </select>
@@ -384,11 +386,11 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                   <label className="block font-bold text-slate-700 mb-1">
                     {isUrdu ? 'خریداری ریٹ / 40 کلو:' : 'Purchase Rate / 40kg:'}
                   </label>
-                  <input
-                    type="number"
+                  <NumInput
                     value={purchaseRate}
-                    onChange={(e) => setPurchaseRate(parseFloat(e.target.value) || 0)}
+                    onValueChange={setPurchaseRate}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                    placeholder="0"
                     required
                   />
                 </div>
@@ -396,11 +398,11 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                   <label className="block font-bold text-slate-700 mb-1">
                     {isUrdu ? 'مجموعی وزن (کلو):' : 'Gross Weight (Kg):'}
                   </label>
-                  <input
-                    type="number"
+                  <NumInput
                     value={purchaseWeight}
-                    onChange={(e) => setPurchaseWeight(parseFloat(e.target.value) || 0)}
+                    onValueChange={setPurchaseWeight}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                    placeholder="0"
                     required
                   />
                 </div>
@@ -410,12 +412,11 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                 <label className="block font-bold text-slate-700 mb-1">
                   {isUrdu ? 'اموات وزن (کلو):' : 'Mortality (Kg):'}
                 </label>
-                <input
-                  type="number"
+                <NumInput
                   value={mortalityKg}
-                  onChange={(e) => setMortalityKg(parseFloat(e.target.value) || 0)}
+                  onValueChange={setMortalityKg}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                  min={0}
+                  placeholder="0"
                 />
               </div>
 
@@ -423,11 +424,12 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                 <label className="block font-bold text-slate-700 mb-1">
                   {isUrdu ? 'مرغ تعداد (Birds):' : 'Bird Count:'}
                 </label>
-                <input
-                  type="number"
+                <NumInput
                   value={birdCount}
-                  onChange={(e) => setBirdCount(parseInt(e.target.value) || 0)}
+                  onValueChange={(n) => setBirdCount(Math.round(n))}
+                  integer
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  placeholder="0"
                 />
               </div>
 
@@ -443,22 +445,22 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                   <label className="block font-bold text-slate-700 mb-1">
                     {isUrdu ? 'موقع پر ادا کیش:' : 'Cash Paid Now:'}
                   </label>
-                  <input
-                    type="number"
+                  <NumInput
                     value={paidCash}
-                    onChange={(e) => setPaidCash(parseFloat(e.target.value) || 0)}
+                    onValueChange={setPaidCash}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                    placeholder="0"
                   />
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
                     {isUrdu ? 'بینک سے ادا رقم:' : 'Bank Paid Now:'}
                   </label>
-                  <input
-                    type="number"
+                  <NumInput
                     value={paidBank}
-                    onChange={(e) => setPaidBank(parseFloat(e.target.value) || 0)}
+                    onValueChange={setPaidBank}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                    placeholder="0"
                   />
                 </div>
               </div>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Party, ReceiptVoucher, PaymentMode } from '../../types';
-import { formatPKR, todayPKT } from '../../utils/calculations';
+import { formatPKR, todayPKT, computeRoundFigure } from '../../utils/calculations';
+import { NumInput } from '../common/NumInput';
 import { nextDocNumber } from '../../utils/docNumbers';
 import { Receipt, X, CheckCircle, CreditCard, Banknote, Building } from 'lucide-react';
 
@@ -10,7 +11,7 @@ interface ReceiptModalProps {
   parties: Party[];
   receipts?: ReceiptVoucher[];
   preselectedPartyId?: string;
-  onSaveReceipt: (receipt: ReceiptVoucher) => void;
+  onSaveReceipt: (receipt: ReceiptVoucher, roundAdjustment?: number) => void;
   language: 'en' | 'ur';
 }
 
@@ -33,6 +34,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const [refNo, setRefNo] = useState<string>('');
   const [collectedBy, setCollectedBy] = useState<string>('');
   const [notes, setNotes] = useState<string>('نقد وصولی برائے کھاتہ');
+  // Round-figure settlement (client, 31 Dec 2026): فرق ختم کریں toggle
+  // + اوپر نیچے adjustment field. Adjustment auto-fills with the
+  // remaining difference until the user edits it by hand.
+  const [roundOn, setRoundOn] = useState<boolean>(false);
+  const [adjustment, setAdjustment] = useState<number>(0);
+  const [adjEdited, setAdjEdited] = useState<boolean>(false);
 
   // Reset the WHOLE form every time the modal opens. The modal stays
   // mounted between uses, so without this the previous customer's amount
@@ -50,6 +57,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     setRefNo('');
     setCollectedBy('');
     setNotes('نقد وصولی برائے کھاتہ');
+    setRoundOn(false);
+    setAdjustment(0);
+    setAdjEdited(false);
   }, [isOpen, preselectedPartyId]);
 
   if (!isOpen) return null;
@@ -61,6 +71,21 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   // If customer: paying reduces their balance: curBal - amount
   // If supplier: paying reduces our payable: curBal - amount
   const newBalance = curBal - (amount || 0);
+  const isSupplier = selectedParty?.partyType === 'supplier';
+  const round = computeRoundFigure(
+    isSupplier ? 'supplier' : 'customer',
+    curBal,
+    amount || 0,
+    roundOn ? adjustment : 0
+  );
+  const finalBalance = round.finalBalance;
+  const showRound = curBal > 0 && amount > 0 && round.difference !== 0;
+
+  // Auto-fill adjustment = remaining difference (final balance 0)
+  // until the user edits the اوپر نیچے field by hand.
+  useEffect(() => {
+    if (roundOn && !adjEdited) setAdjustment(curBal - (amount || 0));
+  }, [roundOn, adjEdited, curBal, amount]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,7 +115,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       createdAt: new Date().toISOString()
     };
 
-    onSaveReceipt(newReceipt);
+    onSaveReceipt(newReceipt, roundOn && adjustment !== 0 ? Math.round(adjustment) : undefined);
     onClose();
   };
 
@@ -104,10 +129,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-extrabold text-slate-900">
-                {isUrdu ? 'صرف رقم وصولی واؤچر (کوئی مال نہیں)' : 'Payment Only Receipt Voucher'}
+                {isSupplier ? (isUrdu ? 'سپلائر کو ادائیگی واؤچر' : 'Supplier Payment Voucher') : (isUrdu ? 'صرف رقم وصولی واؤچر (کوئی مال نہیں)' : 'Payment Only Receipt Voucher')}
               </h3>
               <p className="text-[11px] text-slate-500">
-                {isUrdu ? 'کھاتہ میں نقد یا آن لائن رقم کی براہ راست وصولی کا اندراج' : 'Record cash or online collection directly to khata'}
+                {isSupplier ? (isUrdu ? 'منڈی والے کو نقد یا آن لائن ادائیگی کا اندراج' : 'Record payment to supplier directly to khata') : (isUrdu ? 'کھاتہ میں نقد یا آن لائن رقم کی براہ راست وصولی کا اندراج' : 'Record cash or online collection directly to khata')}
               </p>
             </div>
           </div>
@@ -151,14 +176,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
             <div>
               <label className="block font-bold text-slate-700 mb-1">
-                {isUrdu ? 'وصول شدہ رقم (روپے):' : 'Amount Received (PKR):'}
+                {isSupplier ? (isUrdu ? 'ادائیگی رقم (روپے):' : 'Payment Amount (PKR):') : (isUrdu ? 'وصول شدہ رقم (روپے):' : 'Amount Received (PKR):')}
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-2 text-slate-400 font-bold">Rs</span>
-                <input
-                  type="number"
-                  value={amount || ''}
-                  onChange={(e) => setAmount(parseFloat(e.target.value) || 0)}
+                <NumInput
+                  value={amount}
+                  onValueChange={setAmount}
                   className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 font-mono text-sm font-bold text-slate-900"
                   placeholder="0"
                   required
@@ -170,7 +194,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           {/* Payment Mode */}
           <div>
             <label className="block font-bold text-slate-700 mb-1">
-              {isUrdu ? 'وصولی کا ذریعہ:' : 'Collection Mode:'}
+              {isSupplier ? (isUrdu ? 'ادائیگی کا ذریعہ:' : 'Payment Mode:') : (isUrdu ? 'وصولی کا ذریعہ:' : 'Collection Mode:')}
             </label>
             <div className="grid grid-cols-3 gap-2">
               {(['cash', 'bank_transfer', 'jazzcash'] as PaymentMode[]).map((mode) => (
@@ -251,6 +275,67 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
           </div>
 
+          {/* Round-figure settlement: فرق ختم کریں (راؤنڈ فگر) */}
+          {showRound && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={roundOn}
+                  onChange={(e) => {
+                    setRoundOn(e.target.checked);
+                    setAdjEdited(false);
+                  }}
+                  className="w-4 h-4 accent-emerald-700"
+                />
+                <span className="font-black text-amber-950">
+                  {isUrdu ? 'فرق ختم کریں (راؤنڈ فگر)' : 'Write off difference (round figure)'}
+                </span>
+                <span className="text-[11px] font-bold text-amber-800">
+                  {isSupplier
+                    ? (isUrdu ? `دینا ہے Rs ${curBal.toLocaleString()}` : `Payable Rs ${curBal.toLocaleString()}`)
+                    : (isUrdu ? `لینا ہے Rs ${curBal.toLocaleString()}` : `Receivable Rs ${curBal.toLocaleString()}`)}
+                </span>
+              </label>
+              {roundOn && (
+                <>
+                  <div className="flex items-center gap-2">
+                    <label className="font-bold text-slate-700 whitespace-nowrap">
+                      {isUrdu ? 'فرق اوپر نیچے (روپے):' : 'Adjustment +/- (Rs):'}
+                    </label>
+                    <NumInput
+                      value={adjustment}
+                      onValueChange={(n) => {
+                        setAdjEdited(true);
+                        setAdjustment(Math.round(n));
+                      }}
+                      allowNegative
+                      integer
+                      className="w-32 px-3 py-1.5 rounded-xl border border-amber-300 font-mono text-sm font-bold text-slate-900 bg-white"
+                      placeholder="0"
+                    />
+                    <span className="text-[11px] font-bold text-amber-900">
+                      {adjustment > 0
+                        ? (isSupplier ? (isUrdu ? 'رعایت ملی' : 'Discount received') : (isUrdu ? 'رعایت دی' : 'Discount given'))
+                        : adjustment < 0
+                          ? (isSupplier ? (isUrdu ? 'اضافی ادائیگی' : 'Extra paid') : (isUrdu ? 'اضافی وصولی' : 'Extra received'))
+                          : ''}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-bold text-slate-700">
+                    {isSupplier
+                      ? (isUrdu
+                          ? `ادائیگی Rs ${amount.toLocaleString()}، فرق Rs ${adjustment.toLocaleString()}، باقی دینا ہے Rs ${finalBalance.toLocaleString()}`
+                          : `Payment Rs ${amount.toLocaleString()}, difference Rs ${adjustment.toLocaleString()}, remaining payable Rs ${finalBalance.toLocaleString()}`)
+                      : (isUrdu
+                          ? `وصولی Rs ${amount.toLocaleString()}، فرق Rs ${adjustment.toLocaleString()}، باقی لینا ہے Rs ${finalBalance.toLocaleString()}`
+                          : `Received Rs ${amount.toLocaleString()}, difference Rs ${adjustment.toLocaleString()}, remaining receivable Rs ${finalBalance.toLocaleString()}`)}
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Preview of Balance Change */}
           <div className="p-3 rounded-xl bg-slate-900 text-white flex items-center justify-between font-mono">
             <div>
@@ -262,14 +347,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               </span>
             </div>
             <div className="text-center text-emerald-400 font-bold">
-              → (-Rs {amount.toLocaleString()}) →
+              → (-Rs {amount.toLocaleString()}{roundOn && adjustment !== 0 ? ` ${adjustment > 0 ? '−' : '+'} فرق Rs ${Math.abs(adjustment).toLocaleString()}` : ''}) →
             </div>
             <div className="text-right">
               <span className="text-[10px] text-slate-400 uppercase block">
                 {isUrdu ? 'نیا بقایا' : 'New Balance'}
               </span>
-              <span className={`text-base font-black ${newBalance < 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                {formatPKR(newBalance, true)}
+              <span className={`text-base font-black ${finalBalance < 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {formatPKR(finalBalance, true)}
               </span>
             </div>
           </div>
@@ -286,7 +371,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               type="submit"
               className="px-5 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-lg transition"
             >
-              {isUrdu ? 'وصولی محفوظ کریں' : 'Save Receipt Voucher'}
+              {isSupplier ? (isUrdu ? 'ادائیگی محفوظ کریں' : 'Save Payment') : (isUrdu ? 'وصولی محفوظ کریں' : 'Save Receipt Voucher')}
             </button>
           </div>
         </form>

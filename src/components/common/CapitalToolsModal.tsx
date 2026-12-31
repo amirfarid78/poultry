@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AccountItem } from '../../types';
 import { X, Check, Wallet, Landmark, PlusCircle, MinusCircle, Scale } from 'lucide-react';
+import { normalizeNumericInput } from '../../utils/calculations';
 
 // نقد و بینک بیلنس درستگی + سرمایہ (موری) — client requirements,
 // 28 Dec 2026. One owner-facing modal with three simple jobs:
@@ -150,10 +151,10 @@ export const CapitalToolsModal: React.FC<CapitalToolsModalProps> = ({
                     {isUrdu ? 'موجودہ:' : 'Now:'} Rs {balanceOf(r.code).toLocaleString()}
                   </span>
                   <input
-                    type="number"
+                    type="text"
                     inputMode="numeric"
                     value={targets[r.code] ?? ''}
-                    onChange={(e) => setTargets((t) => ({ ...t, [r.code]: e.target.value }))}
+                    onChange={(e) => setTargets((t) => ({ ...t, [r.code]: normalizeNumericInput(e.target.value) }))}
                     className="flex-1 min-w-0 border border-slate-300 rounded-lg px-2 py-1.5 text-sm font-mono font-bold text-left"
                     dir="ltr"
                   />
@@ -199,10 +200,10 @@ export const CapitalToolsModal: React.FC<CapitalToolsModalProps> = ({
                 ))}
               </div>
               <input
-                type="number"
+                type="text"
                 inputMode="numeric"
                 value={moveAmount}
-                onChange={(e) => setMoveAmount(e.target.value)}
+                onChange={(e) => setMoveAmount(normalizeNumericInput(e.target.value))}
                 placeholder={isUrdu ? 'رقم لکھیں — مثال: 200000' : 'Amount — e.g. 200000'}
                 className="w-full border border-slate-300 rounded-xl px-3 py-3 text-base font-mono font-bold text-left"
                 dir="ltr"
