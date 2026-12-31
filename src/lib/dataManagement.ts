@@ -13,6 +13,8 @@ import type { OutboxTable } from './db';
 import type { AppState } from '../services/store';
 import { createBlankState } from '../services/store';
 import { exportFullBackupJSON } from '../utils/exportImport';
+import { restoreDocQueue, type BackupFile } from '../utils/backup';
+import { saveReminders } from '../utils/reminders';
 
 /** AppState collection key -> server table for outbox upserts. */
 const COLLECTION_TABLE: Record<string, OutboxTable> = {
@@ -284,4 +286,110 @@ export async function cleanAllDataAndResetLocal(): Promise<void> {
     /* ignore */
   }
   window.location.reload();
+}
+
+export interface RestoreResult {
+  queued: number;
+  skippedVoid: number;
+  tables: Record<string, number>;
+}
+
+/**
+ * REPLACE restore: current server data is wiped and the backup becomes the
+ * data. Caller MUST have verified the owner's password and downloaded a
+ * safety backup of current data first (Settings UI does both).
+ *
+ * Order is the safety argument:
+ *  1. clearOutbox — pending writes of the OLD data must never replay after
+ *     the wipe and resurrect it.
+ *  2. clean_all_data RPC (owner-guarded) — truncates every business table;
+ *     auth users/profiles untouched. If this throws, nothing was wiped.
+ *  3. Accounts first (journal replay resolves account codes), then parties
+ *     at OPENING balance, master data, then live invoices/receipts/
+ *     purchases in date order — DB triggers re-post the khata and rebuild
+ *     party balances, so ledger_entries is never written directly and
+ *     nothing double-posts. Voided docs are skipped (pair nets zero).
+ *  4. Journal entries, expenses, day closing.
+ *  5. Final party + account upserts with the backup's exact balances —
+ *     covers journal/manual effects that have no server trigger, so the
+ *     restored balances tie to the backup to the rupee.
+ *  6. Device-local reminders + route sequence restored locally.
+ * Everything goes through the existing outbox, so a mid-restore network
+ * drop simply resumes syncing; the SyncBadge shows progress.
+ */
+export async function restoreBackupReplace(
+  backup: BackupFile,
+  onProgress?: (queued: number, total: number) => void
+): Promise<RestoreResult> {
+  const src = remapStateIds(backup.data).state;
+  const { queue: docQueue, skippedVoid } = restoreDocQueue(src);
+  const tables: Record<string, number> = {};
+  let queued = 0;
+
+  const total =
+    (src.accounts?.length ?? 0) * 2 +
+    (src.parties?.length ?? 0) * 2 +
+    (src.inventory?.length ?? 0) +
+    (src.employees?.length ?? 0) +
+    (src.vehicles?.length ?? 0) +
+    (src.orders?.length ?? 0) +
+    (src.trips?.length ?? 0) +
+    (src.mandiRates?.length ?? 0) +
+    docQueue.length +
+    (src.generalEntries?.length ?? 0) +
+    (src.expenses?.length ?? 0) +
+    1;
+
+  const put = async (table: OutboxTable, doc: unknown) => {
+    if (!doc || typeof doc !== 'object') return;
+    const withId = withUuid({
+      ...(doc as Record<string, unknown>),
+      id: (doc as { id?: unknown }).id ?? crypto.randomUUID(),
+    } as { id: string });
+    const payload = table === 'journal_entries' ? { entry: withId } : withId;
+    await persist('upsert', table, payload as never);
+    tables[table] = (tables[table] ?? 0) + 1;
+    queued++;
+    if (queued % 25 === 0 || queued === total) onProgress?.(queued, total);
+  };
+
+  await clearOutbox();
+  const { error } = await supabase.rpc('clean_all_data');
+  if (error) throw new Error(error.message);
+
+  // Accounts first: journal replay looks up account codes on the server.
+  for (const a of src.accounts ?? []) await put('chart_of_accounts', a);
+  // Parties at opening balance — document triggers rebuild from here.
+  for (const p of src.parties ?? []) {
+    await put('parties', { ...p, currentBalance: p.openingBalance ?? 0 });
+  }
+  for (const i of src.inventory ?? []) await put('products', i);
+  for (const e of src.employees ?? []) await put('employees', e);
+  for (const v of src.vehicles ?? []) await put('vehicles', v);
+  for (const o of src.orders ?? []) await put('orders', o);
+  for (const t of src.trips ?? []) await put('trips', t);
+  for (const m of src.mandiRates ?? []) await put('mandi_rates', m);
+  // Live documents in date order; triggers post khata + balances.
+  for (const { table, doc } of docQueue) await put(table, doc);
+  for (const g of src.generalEntries ?? []) await put('journal_entries', g);
+  for (const e of src.expenses ?? []) await put('expenses', e);
+  if (src.dayClosing) await put('day_closings', src.dayClosing);
+  // Exact final balances from the backup (journal/manual effects included).
+  for (const p of src.parties ?? []) await put('parties', p);
+  for (const a of src.accounts ?? []) await put('chart_of_accounts', a);
+
+  // Device-local data.
+  try {
+    saveReminders(backup.local.reminders ?? []);
+    localStorage.setItem(
+      'murgh_mandi_party_sequence_v1',
+      JSON.stringify(backup.local.partySequence ?? {})
+    );
+    window.dispatchEvent(new Event('murgh-mandi-party-sequence-changed'));
+  } catch {
+    /* local restore is best-effort; server data is the critical part */
+  }
+
+  onProgress?.(queued, total);
+  return { queued, skippedVoid, tables };
 }

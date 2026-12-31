@@ -1,5 +1,6 @@
 import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl, buildLast7DaysKhataLines, normalizeNumericInput, computeRoundFigure, roundToNearest, resolveFinalBill } from './calculations';
 import { sortReminders, dueReminderCount, relativeDueLabel, type Reminder } from './reminders';
+import { buildBackup, validateBackup, backupFilename, restoreDocQueue } from './backup';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
 import { parseDocNumber, nextFreeDocNumber, isDocNumberCollision, renumberText } from './docNumbers';
 import { reconcileState } from '../lib/remote';
@@ -2151,6 +2152,50 @@ export function runAcceptanceTests() {
       testName: 'Purchase round figure: 34,088 -> 34,100/34,000, override holds, clear returns',
       passed,
       details: `computed=${computed} down=${roundedDown.finalAmount} (${roundedDown.difference}) up=${roundedUp.finalAmount} (+${roundedUp.difference})`,
+    });
+  }
+
+  // Test 76: backup build/validate — round-trip, wrong app, corrupt JSON,
+  // legacy format, counts recomputed, void docs skipped in restore queue.
+  {
+    const st = createBlankState('ur');
+    st.parties = [{ id: 'p1' } as Party, { id: 'p2' } as Party];
+    st.invoices = [
+      { id: 'i2', invoiceDate: '2026-12-30', createdAt: '2026-12-30T10:00:00Z' } as Invoice,
+      { id: 'i1', invoiceDate: '2026-12-28', createdAt: '2026-12-28T10:00:00Z' } as Invoice,
+      { id: 'iV', invoiceDate: '2026-12-29', isVoid: true } as Invoice,
+    ];
+    st.receipts = [{ id: 'r1', receiptDate: '2026-12-29', createdAt: '2026-12-29T09:00:00Z' } as ReceiptVoucher];
+    const backup = buildBackup(st, {
+      exportedBy: 'owner@test',
+      exportedAt: new Date('2026-12-31T19:30:00'),
+      reminders: [{ id: 'rem1', name: 'X', note: '', done: false, createdAt: '' }],
+      partySequence: { p1: 1 },
+    });
+    const roundTrip = validateBackup(JSON.stringify(backup));
+    const wrongApp = validateBackup(JSON.stringify({ metadata: { app: 'other-app' }, data: st }));
+    const corrupt = validateBackup('{not json');
+    const missing = validateBackup(JSON.stringify({ metadata: { app: 'nawaz-poultry-murgh-mandi' }, data: {} }));
+    const legacy = validateBackup(JSON.stringify({
+      metadata: { software: 'Nawaz Poultry ERP & Wholesale Billing', version: '2.5.0', exportedAt: '2026-12-01T00:00:00Z' },
+      data: st,
+    }));
+    const { queue, skippedVoid } = restoreDocQueue(st);
+    const passed =
+      backup.metadata.counts.parties === 2 &&
+      backup.metadata.counts.invoices === 3 &&
+      backup.metadata.counts.reminders === 1 &&
+      backupFilename(new Date('2026-12-31T19:30:00')) === 'nawaz-poultry-backup-2026-12-31-1930.json' &&
+      roundTrip.ok && roundTrip.backup.metadata.exportedBy === 'owner@test' &&
+      roundTrip.backup.local.reminders.length === 1 &&
+      !wrongApp.ok && !corrupt.ok && !missing.ok &&
+      legacy.ok && legacy.legacy &&
+      skippedVoid === 1 &&
+      queue.map((q) => q.doc.id).join(',') === 'i1,r1,i2';
+    results.push({
+      testName: 'Backup: build/validate round-trip, wrong-app/corrupt rejected, legacy ok, void skipped, date order',
+      passed,
+      details: `queue=${queue.map((q) => q.doc.id).join(',')} skippedVoid=${skippedVoid}`,
     });
   }
 

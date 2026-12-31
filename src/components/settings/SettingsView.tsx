@@ -4,20 +4,27 @@ import { useAuth } from '../../context/AuthContext';
 import { useBusiness } from '../../context/BusinessContext';
 import { NAWAZ_LOGO_DATA_URL } from '../../assets/logo';
 import {
-  downloadFullBackup,
-  importBackupToOutbox,
   cleanAllDataAndResetLocal,
   remapStateIds,
+  restoreBackupReplace,
 } from '../../lib/dataManagement';
+import {
+  buildBackup,
+  validateBackup,
+  backupFilename,
+  LAST_BACKUP_KEY,
+  type BackupFile,
+} from '../../utils/backup';
+import { loadReminders } from '../../utils/reminders';
+import { loadPartySequence } from '../../lib/partySequence';
+import { supabase } from '../../lib/supabase';
 import { 
-  exportFullBackupJSON, 
   exportInvoicesToCSV, 
   exportCustomersToCSV, 
   exportExpensesToCSV, 
   exportInventoryToCSV,
   exportDailyUgrahiToCSV,
   exportRoznamchaToCSV,
-  validateAndParseImportedState 
 } from '../../utils/exportImport';
 import { 
   Settings, 
@@ -101,7 +108,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const isUrdu = language === 'ur';
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeError, setNoticeError] = useState(false);
-  const { role, profile } = useAuth();
+  const { role, profile, session } = useAuth();
   const currentUserId = profile?.id ?? null;
   const { settings: biz, save: saveBiz, saving: savingBiz } = useBusiness();
   const isOwner = role === 'owner';
@@ -180,8 +187,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [resetConfirm, setResetConfirm] = useState('');
   const [cleaning, setCleaning] = useState(false);
 
-  // Import state
-  const [importing, setImporting] = useState(false);
+  // Backup / restore state
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => {
+    try { return localStorage.getItem(LAST_BACKUP_KEY); } catch { return null; }
+  });
+  const [backupInfo, setBackupInfo] = useState<string | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<BackupFile | null>(null);
+  const [restorePassword, setRestorePassword] = useState('');
+  const [restoring, setRestoring] = useState(false);
+  const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
 
   // Invoice live/voided breakdown (POS lists live only; this screen used to
   // show a single total, which looked like a different count).
@@ -251,50 +265,115 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }, ms);
   };
 
-  const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const makeBackupFile = (): { file: File; backup: BackupFile } => {
+    const backup = buildBackup(appState, {
+      exportedBy: session?.user?.email ?? null,
+      reminders: loadReminders(),
+      partySequence: loadPartySequence(),
+    });
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    return { file: new File([blob], backupFilename(), { type: 'application/json' }), backup };
+  };
 
+  const downloadBackup = (file: File) => {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCreateBackup = async (share: boolean) => {
+    const { file, backup } = makeBackupFile();
+    const c = backup.metadata.counts;
+    const sizeKb = Math.max(1, Math.round(file.size / 1024));
+    if (share && navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: file.name });
+      } catch {
+        downloadBackup(file); // share cancelled/failed — still save the file
+      }
+    } else {
+      downloadBackup(file);
+    }
+    try { localStorage.setItem(LAST_BACKUP_KEY, backup.metadata.exportedAt); } catch { /* ignore */ }
+    setLastBackupAt(backup.metadata.exportedAt);
+    setBackupInfo(isUrdu
+      ? `بیک اپ تیار: ${file.name} (${sizeKb} KB) — پارٹیاں ${c.parties}، بل ${c.invoices}، وصولیاں ${c.receipts}، خریداری ${c.purchases}، یاددہانیاں ${c.reminders}۔`
+      : `Backup ready: ${file.name} (${sizeKb} KB) — parties ${c.parties}, invoices ${c.invoices}, receipts ${c.receipts}, purchases ${c.purchases}, reminders ${c.reminders}.`);
+  };
+
+  const handleRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
     const reader = new FileReader();
-    reader.onload = async (event) => {
-      const res = validateAndParseImportedState(event.target?.result as string);
-      if (!res.success || !res.state) {
-        showNotice(
-          isUrdu ? `بیک اپ فائل میں نقص ہے: ${res.error}` : `Invalid backup file: ${res.error}`,
-          true
-        );
+    reader.onload = (event) => {
+      const res = validateBackup(event.target?.result as string);
+      if (!res.ok) {
+        showNotice(res.error, true);
         return;
       }
-      // Re-UUID every non-UUID id FIRST so local state and the outbox
-      // payloads use the same ids (raw backup ids would collide with live
-      // records on restore).
-      const { state: remappedState } = remapStateIds(res.state);
-      // 1. Instant local update (existing behavior).
-      onImportState(remappedState);
-      // 2. Queue every record through the outbox so it syncs to Supabase.
-      setImporting(true);
-      try {
-        const r = await importBackupToOutbox(remappedState);
-        const errBit = r.errors.length > 0
-          ? (isUrdu ? ` خرابیاں: ${r.errors.join('; ')}` : ` Errors: ${r.errors.join('; ')}`)
-          : '';
-        showNotice(
-          isUrdu
-            ? `ڈیٹا بحال ہو گیا! ${r.imported} ریکارڈ سنک قطار میں شامل۔${errBit}`
-            : `Backup restored! ${r.imported} records queued for sync.${errBit}`,
-          r.errors.length > 0
-        );
-      } catch (err: any) {
-        showNotice(
-          isUrdu ? `سنک میں خرابی: ${err?.message || err}` : `Sync queue failed: ${err?.message || err}`,
-          true
-        );
-      } finally {
-        setImporting(false);
-      }
+      setRestorePassword('');
+      setPendingRestore(res.backup);
     };
     reader.readAsText(file);
-    e.target.value = '';
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!pendingRestore || restoring) return;
+    const email = session?.user?.email;
+    if (!email) {
+      showNotice(isUrdu ? 'لاگ ان سیشن نہیں ملا — دوبارہ لاگ ان کریں۔' : 'No login session found.', true);
+      return;
+    }
+    if (!restorePassword) {
+      showNotice(isUrdu ? 'بحالی کے لیے سافٹ ویئر کا پاس ورڈ لکھیں۔' : 'Enter the software password to restore.', true);
+      return;
+    }
+    setRestoring(true);
+    try {
+      // Password gate: re-authenticate the current user; never stored.
+      const { error: authError } = await supabase.auth.signInWithPassword({
+        email,
+        password: restorePassword,
+      });
+      if (authError) {
+        showNotice(isUrdu ? 'پاس ورڈ غلط ہے — بحالی روک دی گئی، ڈیٹا ویسا کا ویسا ہے۔' : 'Wrong password — restore aborted, data unchanged.', true);
+        return;
+      }
+      // Safety backup of CURRENT data before anything is replaced.
+      const safety = makeBackupFile();
+      downloadBackup(new File([safety.file], `safety-before-restore-${safety.file.name}`, { type: 'application/json' }));
+      showNotice(isUrdu
+        ? 'بحالی سے پہلے موجودہ ڈیٹا کا حفاظتی بیک اپ ڈاؤن لوڈ ہو گیا ہے۔'
+        : 'Safety backup of current data downloaded before restore.', false, 8000);
+
+      const backup = pendingRestore;
+      const result = await restoreBackupReplace(backup, (queued, total) => {
+        setRestoreProgress(isUrdu
+          ? `بحالی جاری ہے… ${queued} / ${total} ریکارڈ سنک قطار میں`
+          : `Restoring… ${queued} / ${total} records queued`);
+      });
+      // Instant local view = restored data; sync engine pushes to server.
+      onImportState(remapStateIds(backup.data).state);
+      setPendingRestore(null);
+      setRestorePassword('');
+      setRestoreProgress(null);
+      showNotice(isUrdu
+        ? `بحالی مکمل! ${result.queued} ریکارڈ سنک قطار میں ہیں — سنک مکمل ہونے تک ایپ بند نہ کریں۔ وائڈ دستاویزات ${result.skippedVoid} شامل نہیں (ان کا حساب صفر تھا)۔`
+        : `Restore complete! ${result.queued} records queued for sync — keep the app open until sync finishes. ${result.skippedVoid} voided documents skipped (zero net effect).`, false, 12000);
+    } catch (err: any) {
+      setRestoreProgress(null);
+      showNotice(isUrdu
+        ? `بحالی ناکام: ${err?.message || err} — حفاظتی بیک اپ سے واپس بحال کر سکتے ہیں۔`
+        : `Restore failed: ${err?.message || err} — you can restore back from the safety backup.`, true, 12000);
+    } finally {
+      setRestoring(false);
+    }
   };
 
   const handleCleanAllData = async () => {
@@ -541,25 +620,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Download className="w-5 h-5" />
             </div>
             <h4 className="text-sm font-bold text-slate-900">
-              {isUrdu ? 'مکمل سافٹ ویئر بیک اپ (JSON)' : 'Full System Backup (JSON)'}
+              {isUrdu ? 'مکمل بیک اپ بنائیں' : 'Create Full Backup'}
             </h4>
             <p className="text-[11px] text-slate-500 mt-1">
-              {isUrdu 
-                ? 'تمام گاہک، سپلائرز، بلز، بہی کھاتہ، اسٹاک اور کیش ایک محفوظ فائل میں ڈاؤنلوڈ کریں۔' 
-                : 'Download all parties, invoices, receipts, expenses, stock & closings.'}
+              {isUrdu
+                ? 'تمام گاہک، سپلائر، بل، وصولیاں، خریداری، کھاتہ، اسٹاک، یاددہانیاں اور ترتیب نمبر — ایک فائل میں، تاریخ کے نام کے ساتھ۔'
+                : 'All parties, invoices, receipts, purchases, khata, stock, reminders and route sequence — one dated file.'}
             </p>
+            <p className="text-[11px] font-bold text-slate-600 mt-2">
+              {isUrdu ? 'آخری بیک اپ: ' : 'Last backup: '}
+              {lastBackupAt
+                ? new Date(lastBackupAt).toLocaleDateString(isUrdu ? 'ur-PK' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+                : (isUrdu ? 'ابھی تک کوئی نہیں' : 'none yet')}
+            </p>
+            {backupInfo && <p className="text-[11px] text-emerald-700 font-bold mt-1">{backupInfo}</p>}
           </div>
-          <button
-            onClick={() => {
-              exportFullBackupJSON(appState);
-              setNotice(isUrdu ? 'مکمل سسٹم بیک اپ کامیابی سے ڈاؤنلوڈ ہو گیا!' : 'Full ERP system backup downloaded!');
-              setTimeout(() => setNotice(null), 4000);
-            }}
-            className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow-sm"
-          >
-            <Download className="w-4 h-4" />
-            <span>{isUrdu ? 'بیک اپ ڈاؤنلوڈ کریں' : 'Download Full Backup'}</span>
-          </button>
+          <div className="space-y-2">
+            <button
+              onClick={() => void handleCreateBackup(false)}
+              disabled={!isOwner}
+              className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow-sm"
+            >
+              <Download className="w-4 h-4" />
+              <span>{isUrdu ? 'مکمل بیک اپ بنائیں اور ڈاؤن لوڈ کریں' : 'Create & Download Backup'}</span>
+            </button>
+            <button
+              onClick={() => void handleCreateBackup(true)}
+              disabled={!isOwner}
+              className="w-full py-2.5 px-3 rounded-xl bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 font-bold text-xs flex items-center justify-center gap-1.5 transition"
+            >
+              <span>{isUrdu ? 'واٹس ایپ / ڈرائیو پر بھیجیں' : 'Share to WhatsApp / Drive'}</span>
+            </button>
+            {!isOwner && (
+              <p className="text-[10px] text-slate-400">{isUrdu ? 'بیک اپ صرف مالک (Owner) بنا سکتا ہے۔' : 'Only the owner can create a backup.'}</p>
+            )}
+          </div>
         </div>
 
         {/* Restore Backup */}
@@ -569,24 +664,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Upload className="w-5 h-5" />
             </div>
             <h4 className="text-sm font-bold text-slate-900">
-              {isUrdu ? 'بیک اپ سے فوری بحال کریں' : 'Restore from Backup'}
+              {isUrdu ? 'بیک اپ سے بحالی (Restore)' : 'Restore from Backup'}
             </h4>
             <p className="text-[11px] text-slate-500 mt-1">
-              {isUrdu 
-                ? 'کسی دوسرے لیپ ٹاپ یا فون سے لیا گیا بیک اپ منتخب کر کے 1 سیکنڈ میں پورا ڈیٹا بحال کریں۔' 
-                : 'Upload and instantly restore full database on any new computer or phone.'}
+              {isUrdu
+                ? 'پرانا بیک اپ منتخب کریں — پہلے اس کی تاریخ اور تفصیل نظر آئے گی، پھر پاس ورڈ سے تصدیق کے بعد موجودہ ڈیٹا اس بیک اپ سے بدل جائے گا۔'
+                : 'Pick an old backup — preview its date and contents first, then confirm with your password. Current data will be replaced.'}
             </p>
           </div>
-          <label className="w-full py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition shadow-sm">
+          <label className={`w-full py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow-sm ${!isOwner || restoring ? 'opacity-40 pointer-events-none' : 'cursor-pointer'}`}>
             <Upload className="w-4 h-4" />
-            <span>{importing ? (isUrdu ? 'سنک ہو رہا ہے…' : 'Syncing…') : (isUrdu ? 'بیک اپ فائل منتخب کریں' : 'Choose Backup File')}</span>
-            <input type="file" accept=".json" onChange={handleImportJSON} className="hidden" disabled={importing} />
+            <span>{restoring ? (isUrdu ? 'بحالی جاری ہے…' : 'Restoring…') : (isUrdu ? 'بیک اپ فائل منتخب کریں' : 'Choose Backup File')}</span>
+            <input type="file" accept=".json" onChange={handleRestoreFile} className="hidden" disabled={!isOwner || restoring} />
           </label>
           <p className="text-[10px] text-slate-400 -mt-1">
-            {isUrdu
-              ? 'بحالی کے بعد تمام ریکارڈ خودکار طور پر ڈیٹابیس سے سنک ہو جائیں گے۔'
-              : 'After restore, every record is queued and auto-synced to the database.'}
+            {!isOwner
+              ? (isUrdu ? 'بحالی صرف مالک (Owner) کر سکتا ہے۔' : 'Only the owner can restore.')
+              : (isUrdu
+                ? 'بحالی سے پہلے موجودہ ڈیٹا کا حفاظتی بیک اپ خودکار ڈاؤن لوڈ ہوگا۔'
+                : 'A safety backup of current data downloads automatically before restore.')}
           </p>
+          {restoreProgress && <p className="text-[11px] font-bold text-blue-700">{restoreProgress}</p>}
         </div>
 
         {/* Reset Demo Seed */}
@@ -632,6 +730,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* RESTORE PREVIEW + PASSWORD GATE */}
+      {pendingRestore && (
+        <div className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-5 space-y-3">
+          <h4 className="text-sm font-black text-amber-900 flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5" />
+            {isUrdu ? 'بحالی کی تصدیق کریں' : 'Confirm Restore'}
+          </h4>
+          <div className="text-xs text-slate-700 space-y-1">
+            <p>
+              <b>{isUrdu ? 'بیک اپ کی تاریخ: ' : 'Backup date: '}</b>
+              {pendingRestore.metadata.exportedAt
+                ? new Date(pendingRestore.metadata.exportedAt).toLocaleString(isUrdu ? 'ur-PK' : 'en-GB')
+                : (isUrdu ? 'پرانی فائل — تاریخ درج نہیں' : 'legacy file — no date recorded')}
+              {pendingRestore.metadata.exportedBy && (
+                <span> · {pendingRestore.metadata.exportedBy}</span>
+              )}
+            </p>
+            <p>
+              {isUrdu
+                ? `اس بیک اپ میں: پارٹیاں ${pendingRestore.metadata.counts.parties}، بل ${pendingRestore.metadata.counts.invoices}، وصولیاں ${pendingRestore.metadata.counts.receipts}، خریداری ${pendingRestore.metadata.counts.purchases}، اخراجات ${pendingRestore.metadata.counts.expenses}، جرنل ${pendingRestore.metadata.counts.generalEntries}، یاددہانیاں ${pendingRestore.metadata.counts.reminders}۔`
+                : `Contents: parties ${pendingRestore.metadata.counts.parties}, invoices ${pendingRestore.metadata.counts.invoices}, receipts ${pendingRestore.metadata.counts.receipts}, purchases ${pendingRestore.metadata.counts.purchases}, expenses ${pendingRestore.metadata.counts.expenses}, journal ${pendingRestore.metadata.counts.generalEntries}, reminders ${pendingRestore.metadata.counts.reminders}.`}
+            </p>
+            <p className="font-bold text-red-700">
+              {isUrdu
+                ? 'انتباہ: موجودہ تمام ڈیٹا اس بیک اپ سے بدل جائے گا۔ بحالی سے پہلے موجودہ ڈیٹا کا حفاظتی بیک اپ خودکار ڈاؤن لوڈ ہوگا۔'
+                : 'Warning: all current data will be replaced by this backup. A safety backup of current data downloads first.'}
+            </p>
+          </div>
+          <label className="block text-xs font-bold text-slate-700">
+            {isUrdu ? 'سافٹ ویئر کا پاس ورڈ لکھیں:' : 'Enter your software password:'}
+          </label>
+          <input
+            type="password"
+            value={restorePassword}
+            onChange={(e) => setRestorePassword(e.target.value)}
+            autoComplete="current-password"
+            className="w-full max-w-sm px-3 py-2.5 rounded-xl border border-amber-300 font-bold text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+            placeholder="••••••••"
+          />
+          {restoreProgress && <p className="text-xs font-bold text-blue-700">{restoreProgress}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => void handleConfirmRestore()}
+              disabled={restoring || !restorePassword}
+              className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white font-black text-xs shadow transition"
+            >
+              {restoring
+                ? (isUrdu ? 'بحالی جاری ہے…' : 'Restoring…')
+                : (isUrdu ? 'ہاں، اس بیک اپ سے بحال کریں' : 'Yes, restore this backup')}
+            </button>
+            <button
+              onClick={() => { setPendingRestore(null); setRestorePassword(''); }}
+              disabled={restoring}
+              className="px-5 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs transition"
+            >
+              {isUrdu ? 'منسوخ کریں' : 'Cancel'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* SECTION 2: ONE-CLICK EXCEL / CSV EXPORTS */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
