@@ -1,4 +1,4 @@
-import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl, buildLast7DaysKhataLines, normalizeNumericInput, computeRoundFigure } from './calculations';
+import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl, buildLast7DaysKhataLines, normalizeNumericInput, computeRoundFigure, roundToNearest, resolveFinalBill } from './calculations';
 import { sortReminders, dueReminderCount, relativeDueLabel, type Reminder } from './reminders';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
 import { parseDocNumber, nextFreeDocNumber, isDocNumberCollision, renumberText } from './docNumbers';
@@ -2123,6 +2123,34 @@ export function runAcceptanceTests() {
       testName: 'Round figure: supplier/customer, paid less/more, journal legs + final 0',
       passed,
       details: `supLess=${JSON.stringify(supLess.journal)} supMore=${JSON.stringify(supMore.journal)}`,
+    });
+  }
+
+  // Test 75: purchase round-figure final bill (client screenshot
+  // 31 Dec 2026: 101 kg @ 13,500/40kg = Rs 34,088 circled).
+  {
+    const computed = Math.round((13500 * 101) / 40); // 34,088
+    const auto = resolveFinalBill(computed, null);
+    const roundedDown = resolveFinalBill(computed, roundToNearest(computed, 500));
+    const roundedUp = resolveFinalBill(computed, roundToNearest(computed, 100));
+    const typed = resolveFinalBill(computed, 34000);
+    const cleared = resolveFinalBill(365365, null);
+    const passed =
+      computed === 34088 &&
+      roundToNearest(34088, 100) === 34100 &&
+      roundToNearest(34088, 500) === 34000 &&
+      roundToNearest(34088, 1000) === 34000 &&
+      roundToNearest(34050, 100) === 34100 &&
+      roundToNearest(0, 100) === 0 &&
+      auto.finalAmount === 34088 && auto.difference === 0 && !auto.isRounded &&
+      roundedDown.finalAmount === 34000 && roundedDown.difference === -88 && roundedDown.isRounded &&
+      roundedUp.finalAmount === 34100 && roundedUp.difference === 12 &&
+      typed.finalAmount === 34000 && typed.difference === -88 &&
+      cleared.finalAmount === 365365 && !cleared.isRounded;
+    results.push({
+      testName: 'Purchase round figure: 34,088 -> 34,100/34,000, override holds, clear returns',
+      passed,
+      details: `computed=${computed} down=${roundedDown.finalAmount} (${roundedDown.difference}) up=${roundedUp.finalAmount} (+${roundedUp.difference})`,
     });
   }
 

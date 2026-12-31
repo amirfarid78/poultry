@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Party, Purchase, LedgerEntry, UserRole } from '../../types';
-import { formatPKR, isVoidReversalRow, sortPartiesBySequence } from '../../utils/calculations';
+import { formatPKR, isVoidReversalRow, sortPartiesBySequence, roundToNearest, resolveFinalBill } from '../../utils/calculations';
 import { loadPartySequence } from '../../lib/partySequence';
 import { nextDocNumber } from '../../utils/docNumbers';
 import { PartyModal } from '../common/PartyModal';
@@ -68,6 +68,10 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
   const [mortalityKg, setMortalityKg] = useState<number>(0);
   const [paidCash, setPaidCash] = useState<number>(0);
   const [paidBank, setPaidBank] = useState<number>(0);
+  // Round-figure final bill (client 31 Dec 2026): null = follow the
+  // computed weight x rate bill live; once typed/rounded, the value
+  // holds until "اصل بل پر واپس" clears it.
+  const [finalBillOverride, setFinalBillOverride] = useState<number | null>(null);
 
   const [isAddSupplierModalOpen, setIsAddSupplierModalOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Party | null>(null);
@@ -93,12 +97,25 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
   const totalDebit = supplierEntries.reduce((s, e) => s + (e.debit || 0), 0);
   const totalCredit = supplierEntries.reduce((s, e) => s + (e.credit || 0), 0);
 
+  // Computed bill (اصل بل) vs final bill (حتمی بل) after round-figure edit.
+  const netWeightKgNow = Math.max(0, (purchaseWeight || 0) - (mortalityKg || 0));
+  const computedBill = Math.round(((purchaseRate || 0) * netWeightKgNow) / 40);
+  const finalBill = resolveFinalBill(computedBill, finalBillOverride);
+  const remainingPayable = finalBill.finalAmount - (paidCash || 0) - (paidBank || 0);
+
   const handleSavePurchase = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSupplier) return;
 
     const netWeightKg = Math.max(0, (purchaseWeight || 0) - (mortalityKg || 0));
-    const totalAmount = Math.round((purchaseRate * netWeightKg) / 40);
+    const computedAmount = Math.round((purchaseRate * netWeightKg) / 40);
+    // Saved amount is the final (possibly rounded) bill — supplier is
+    // owed exactly this; stock kg and daily profit follow from it.
+    const totalAmount = resolveFinalBill(computedAmount, finalBillOverride).finalAmount;
+    if (netWeightKg > 0 && totalAmount <= 0) {
+      alert(isUrdu ? 'حتمی بل صفر نہیں ہو سکتا — اصل بل پر واپس کریں یا درست رقم لکھیں۔' : 'Final bill cannot be zero.');
+      return;
+    }
     const totalPaid = (paidCash || 0) + (paidBank || 0);
     const prevBal = selectedSupplier.currentBalance;
     const newBal = prevBal + totalAmount - totalPaid;
@@ -115,6 +132,7 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
       netWeightKg,
       birdCount,
       totalAmount,
+      computedAmount: totalAmount !== computedAmount ? computedAmount : undefined,
       paidCash,
       paidBank,
       previousBalance: prevBal,
@@ -162,7 +180,7 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
           </button>
 
           <button
-            onClick={() => { setPurchaseWeight(0); setBirdCount(0); setMortalityKg(0); setPaidCash(0); setPaidBank(0); setPurchaseRate(todayMandiRate || 0); setShowAddPurchaseModal(true); }}
+            onClick={() => { setPurchaseWeight(0); setBirdCount(0); setMortalityKg(0); setPaidCash(0); setPaidBank(0); setFinalBillOverride(null); setPurchaseRate(todayMandiRate || 0); setShowAddPurchaseModal(true); }}
             className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md transition"
           >
             <Plus className="w-4 h-4" />
@@ -433,11 +451,64 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                 />
               </div>
 
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between font-bold">
-                <span>{isUrdu ? 'کل بل خریداری:' : 'Total Amount:'}</span>
-                <span className="font-mono text-emerald-800">
-                  Rs {Math.round((purchaseRate * Math.max(0, (purchaseWeight || 0) - (mortalityKg || 0))) / 40).toLocaleString()}
-                </span>
+              {/* اصل بل + حتمی بل (راؤنڈ فگر) — client 31 Dec 2026 */}
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 space-y-2">
+                <div className="flex justify-between font-bold">
+                  <span>{isUrdu ? 'اصل بل (وزن × ریٹ):' : 'Computed Bill:'}</span>
+                  <span className="font-mono text-slate-700">
+                    Rs {computedBill.toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <label className="block font-bold text-emerald-900 mb-1">
+                    {isUrdu ? 'حتمی بل (راؤنڈ فگر کر سکتے ہیں):' : 'Final Bill (editable / round figure):'}
+                  </label>
+                  <NumInput
+                    value={finalBill.finalAmount}
+                    onValueChange={(n) => setFinalBillOverride(Math.round(n))}
+                    integer
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-emerald-400 bg-white text-base font-black font-mono text-emerald-900"
+                    placeholder="0"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[100, 500, 1000].map((step) => {
+                    const target = roundToNearest(computedBill, step);
+                    return (
+                      <button
+                        key={step}
+                        type="button"
+                        disabled={computedBill <= 0}
+                        onClick={() => setFinalBillOverride(target)}
+                        className="flex-1 min-w-[92px] px-2 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-[11px] font-bold transition"
+                      >
+                        {isUrdu ? `قریب ${step.toLocaleString()}: ` : `Nearest ${step}: `}
+                        <span className="font-mono">{target.toLocaleString()}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {finalBill.isRounded && (
+                  <div className="flex items-center justify-between text-[11px] font-bold">
+                    <span className={finalBill.difference < 0 ? 'text-emerald-800' : 'text-amber-800'}>
+                      {isUrdu
+                        ? `فرق: ${finalBill.difference < 0 ? '−' : '+'}Rs ${Math.abs(finalBill.difference).toLocaleString()} ${finalBill.difference < 0 ? '(کم — رعایت/کمی)' : '(زیادہ)'}`
+                        : `Difference: ${finalBill.difference < 0 ? '−' : '+'}Rs ${Math.abs(finalBill.difference).toLocaleString()}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFinalBillOverride(null)}
+                      className="text-blue-700 hover:text-blue-900 underline"
+                    >
+                      {isUrdu ? 'اصل بل پر واپس' : 'Back to computed bill'}
+                    </button>
+                  </div>
+                )}
+                <p className="text-[10px] text-slate-500">
+                  {isUrdu
+                    ? 'سپلائر کو دینا ہے حتمی بل کے حساب سے ہوگا۔ وزن/ریٹ بدلیں تو حتمی بل خود بدلے گا، مگر ایک بار خود لکھ دیں تو وہی رہے گا۔'
+                    : 'Payable follows the final bill. It auto-updates with weight/rate until you edit it.'}
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -464,6 +535,17 @@ export const SupplierView: React.FC<SupplierViewProps> = ({
                   />
                 </div>
               </div>
+
+              {finalBill.finalAmount > 0 && (
+                <div className="flex justify-between text-[11px] font-bold px-1">
+                  <span className="text-slate-600">
+                    {isUrdu ? 'اس خریداری کا باقی دینا ہے:' : 'Remaining payable for this purchase:'}
+                  </span>
+                  <span className={`font-mono ${remainingPayable < 0 ? 'text-rose-700' : 'text-slate-900'}`}>
+                    Rs {remainingPayable.toLocaleString()}
+                  </span>
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3">
                 <button

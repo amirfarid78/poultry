@@ -169,7 +169,14 @@ export interface Purchase {
   mortalityKg: number;
   netWeightKg: number;
   birdCount: number;
+  /** Final bill actually owed (after optional round-figure edit). */
   totalAmount: number;
+  /**
+   * Weight x rate bill before round-figure edit, when it differs
+   * from totalAmount. Local transparency only — not a DB column;
+   * the server row carries totalAmount as the single source.
+   */
+  computedAmount?: number;
   paidCash: number;
   paidBank: number;
   previousBalance: number;

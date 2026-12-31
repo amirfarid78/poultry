@@ -1463,10 +1463,33 @@ export const POSView: React.FC<POSViewProps> = ({
                 placeholder="0"
               />
             </div>
+            {/* Round-figure bill (client 31 Dec 2026): one tap sets the
+                discount so the total lands on a round figure below. */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-bold text-rose-800">
+                {isUrdu ? 'بل راؤنڈ کریں:' : 'Round bill:'}
+              </span>
+              {[100, 500, 1000].map((step) => {
+                const grossTotal = calc.totalAmount + calc.discountAmount;
+                const target = Math.floor(grossTotal / step) * step;
+                return (
+                  <button
+                    key={step}
+                    type="button"
+                    disabled={grossTotal <= 0 || target === grossTotal || target <= 0}
+                    onClick={() => setDiscountAmount(grossTotal - target)}
+                    className="flex-1 min-w-[92px] px-2 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:opacity-40 text-white text-[11px] font-bold transition"
+                  >
+                    <span className="font-mono">{target.toLocaleString()}</span>
+                    {isUrdu ? ` (${step.toLocaleString()})` : ` (${step})`}
+                  </button>
+                );
+              })}
+            </div>
             <p className="text-[10px] text-slate-500">
               {isUrdu
-                ? 'یہ رقم کل بل سے کم ہوگی اور کھاتے کے بقایا میں بھی کم آئے گی۔'
-                : 'Subtracted from the bill total and from the running balance.'}
+                ? 'یہ رقم کل بل سے کم ہوگی اور کھاتے کے بقایا میں بھی کم آئے گی۔ راؤنڈ بٹن دبائیں تو رعایت خود اتنی لگ جائے گی کہ بل راؤنڈ فگر ہو جائے۔'
+                : 'Subtracted from the bill total and from the running balance. Round buttons set the discount so the bill lands on a round figure.'}
             </p>
           </div>
 

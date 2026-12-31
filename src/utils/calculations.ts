@@ -1205,6 +1205,50 @@ export interface RoundFigureResult {
  * overpayment. Default adjustment = difference (final balance 0);
  * the client can edit it up/down (اوپر نیچے خانہ).
  */
+/**
+ * Round a bill amount to the nearest step (client, 31 Dec 2026:
+ * purchase bill Rs 34,088 — "راؤنڈ فگر کرنے کا آپشن ہو، یہ editable ہو").
+ * 34,088 -> nearest 100 = 34,100, nearest 500 = 34,000,
+ * nearest 1000 = 34,000. Half rounds up. Never negative.
+ */
+export function roundToNearest(amount: number, step: number): number {
+  const amt = Math.max(0, Math.round(amount || 0));
+  const s = Math.round(step || 0);
+  if (s <= 1) return amt;
+  return Math.round(amt / s) * s;
+}
+
+export interface FinalBillResult {
+  /** Amount actually saved/owed. */
+  finalAmount: number;
+  /** final - computed (negative = کمی/رعایت, positive = زیادہ). */
+  difference: number;
+  /** True when the user typed/rounded a value different from computed. */
+  isRounded: boolean;
+}
+
+/**
+ * Purchase final bill: computed (weight x rate) until the user
+ * overrides it by typing or tapping a round button; the override
+ * then holds even if weight/rate change afterwards. Clearing the
+ * override (null) returns to the computed bill.
+ */
+export function resolveFinalBill(
+  computedAmount: number,
+  overrideAmount: number | null
+): FinalBillResult {
+  const computed = Math.max(0, Math.round(computedAmount || 0));
+  const finalAmount =
+    overrideAmount === null || overrideAmount === undefined
+      ? computed
+      : Math.max(0, Math.round(overrideAmount || 0));
+  return {
+    finalAmount,
+    difference: finalAmount - computed,
+    isRounded: finalAmount !== computed,
+  };
+}
+
 export function computeRoundFigure(
   partyType: 'customer' | 'supplier',
   balance: number,
