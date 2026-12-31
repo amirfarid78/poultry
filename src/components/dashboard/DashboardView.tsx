@@ -694,7 +694,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <RefreshCw className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-black leading-tight">
+              <h3 className="text-base font-black leading-[1.9]">
                 {isUrdu ? 'پیسے کا چکر' : 'Paisa Circle (Money in Circulation)'}
               </h3>
               <p className="text-[11px] text-emerald-100 leading-tight">
@@ -727,8 +727,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
                 <line.Icon className="w-4 h-4 shrink-0 text-slate-400" />
                 <span className="flex-1 min-w-0">
-                  <span className="block text-sm font-bold text-slate-800">{line.label}</span>
-                  <span className="block text-[11px] text-slate-500">{line.sub}</span>
+                  <span className="block text-sm font-bold text-slate-800 leading-relaxed">{line.label}</span>
+                  <span className="block text-[11px] text-slate-500 leading-relaxed">{line.sub}</span>
                 </span>
                 <span
                   className={`font-mono font-black text-sm sm:text-base whitespace-nowrap ${
@@ -806,7 +806,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {/* PURCHASE-SALE-PROFIT CARD — client's design (9 Dec 2026):
-          1. منافع کا حساب  2. مال کا حساب  3. مال کی پیمنٹ اور نقصان.
+          1. منافع کا حساب  2. مال کا حساب  3. مال کی پیمنٹ اور باقی مال.
           Profit = total sale − total purchase payment for the chosen
           period. The shortage's cost is shown for visibility only — it
           is already inside the purchase payment. */}
@@ -889,6 +889,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
                 <span className="font-mono font-black text-emerald-800 text-base">Rs {ps.profit.toLocaleString()}</span>
               </div>
+              {ps.shortageKg > 0 && (
+                <div className="px-4 py-2.5 bg-blue-50">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-blue-900 font-bold text-xs leading-relaxed">
+                      {isUrdu ? 'باقی اسٹاک کی مالیت ملا کر اصل صورت' : 'Including remaining stock value'}
+                    </span>
+                    <span className="font-mono font-black text-blue-800 whitespace-nowrap" dir="ltr">
+                      Rs {(ps.profit + ps.shortageCost).toLocaleString()}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-blue-800 leading-relaxed mt-1">
+                    {isUrdu
+                      ? `${ps.shortageKg.toLocaleString()} کلو مال ابھی اسٹاک میں باقی ہے (مالیت Rs ${ps.shortageCost.toLocaleString()}) — یہ نقصان نہیں، کل بکے گا۔ اسی لیے اوپر منافع کم/منفی دکھ رہا ہے۔`
+                      : `${ps.shortageKg.toLocaleString()} kg is still in stock (value Rs ${ps.shortageCost.toLocaleString()}) — not a loss, it will sell later.`}
+                  </p>
+                </div>
+              )}
               {ps.isEstimate && (
                 <div className="px-4 py-2 bg-amber-50 text-amber-800 text-xs font-semibold">
                   {isUrdu
@@ -925,15 +942,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span className="font-mono font-bold text-emerald-800">{ps.excessKg.toLocaleString()} {isUrdu ? 'کلو' : 'kg'}</span>
                 </div>
               ) : (
-                <div className={`flex items-center justify-between px-4 py-2.5 ${ps.shortageKg > 0 ? 'bg-rose-100' : ''}`}>
-                  <span className={`font-bold ${ps.shortageKg > 0 ? 'text-rose-900' : 'text-slate-700'}`}>{isUrdu ? 'آج نقصان ہوا (کمی)' : 'Shortage today (loss)'}</span>
-                  <span className={`font-mono font-bold ${ps.shortageKg > 0 ? 'text-rose-800' : 'text-slate-900'}`}>{ps.shortageKg.toLocaleString()} {isUrdu ? 'کلو' : 'kg'}</span>
+                <div className={`flex items-center justify-between gap-2 px-4 py-2.5 ${ps.shortageKg > 0 ? 'bg-blue-50' : ''}`}>
+                  <span className={`font-bold leading-relaxed ${ps.shortageKg > 0 ? 'text-blue-900' : 'text-slate-700'}`}>{isUrdu ? 'باقی اسٹاک (اگلے دن کے لیے)' : 'Remaining stock (for next day)'}</span>
+                  <span className={`font-mono font-bold whitespace-nowrap ${ps.shortageKg > 0 ? 'text-blue-800' : 'text-slate-900'}`}>{ps.shortageKg.toLocaleString()} {isUrdu ? 'کلو' : 'kg'}</span>
                 </div>
               )}
             </div>
             {ps.shortageKg > 0 && (
-              <div className="px-4 py-2 bg-rose-700 text-white text-center text-sm font-black">
-                {isUrdu ? `آج نقصان ہوا: ${ps.shortageKg.toLocaleString()} کلو کمی` : `Shortage today: ${ps.shortageKg.toLocaleString()} kg`}
+              <div className="px-4 py-2 bg-blue-800 text-white text-center text-sm font-black leading-relaxed">
+                {isUrdu ? `باقی اسٹاک: ${ps.shortageKg.toLocaleString()} کلو — یہ نقصان نہیں، مال موجود ہے` : `Remaining stock: ${ps.shortageKg.toLocaleString()} kg — not a loss`}
               </div>
             )}
           </div>
@@ -941,7 +958,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* 3 — Payment & loss */}
           <div className="rounded-2xl border border-purple-200 overflow-hidden">
             <div className="bg-purple-800 text-white text-sm font-black px-4 py-2 text-center">
-              {isUrdu ? '3- مال کی پیمنٹ اور نقصان' : '3 — Payment & Loss on Stock'}
+              {isUrdu ? '3- مال کی پیمنٹ اور باقی مال' : '3 — Payment & Remaining Stock'}
             </div>
             <div className="divide-y divide-slate-100 text-sm">
               <div className="flex items-center justify-between px-4 py-2.5">
@@ -957,22 +974,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
               </div>
               <div className="flex items-center justify-between px-4 py-2.5">
-                <span className="text-slate-700 font-semibold">{isUrdu ? `${ps.shortageKg.toLocaleString()} کلو مال کی قیمت` : `Cost of ${ps.shortageKg.toLocaleString()} kg stock`}</span>
+                <span className="text-slate-700 font-semibold">{isUrdu ? `باقی ${ps.shortageKg.toLocaleString()} کلو مال کی قیمت` : `Value of remaining ${ps.shortageKg.toLocaleString()} kg`}</span>
                 <span className="font-mono font-bold text-slate-900">Rs {ps.shortageCost.toLocaleString()}</span>
               </div>
-              <div className="flex items-center justify-between px-4 py-2.5 bg-rose-50">
-                <span className="text-rose-900 font-black">
-                  {isUrdu ? 'کمی والے مال کا نقصان (صرف معلومات کے لیے)' : 'Loss on short stock (for information)'}
+              <div className="flex items-center justify-between gap-2 px-4 py-2.5 bg-blue-50">
+                <span className="text-blue-900 font-black leading-relaxed">
+                  {isUrdu ? 'باقی مال کی قیمت (اسٹاک میں موجود ہے، نقصان نہیں)' : 'Remaining stock value (in stock, not a loss)'}
                 </span>
-                <span className="font-mono font-black text-rose-800 text-base">Rs {ps.shortageCost.toLocaleString()}</span>
+                <span className="font-mono font-black text-blue-800 text-base whitespace-nowrap" dir="ltr">Rs {ps.shortageCost.toLocaleString()}</span>
               </div>
             </div>
           </div>
 
           <p className="text-[11px] text-slate-500">
             {isUrdu
-              ? 'منافع = کل فروخت − کل خریداری کی پیمنٹ۔ کمی کی قیمت خریداری میں پہلے ہی شامل ہے، اس لیے منافع سے دوبارہ نہیں کاٹی گئی — یہ صرف معلومات کے لیے دکھائی گئی ہے۔'
-              : 'Profit = total sale − total purchase payment. The shortage cost is already inside the purchase payment, so it is not deducted from profit again — shown for information only.'}
+              ? 'منافع = کل فروخت − کل خریداری کی پیمنٹ۔ جو مال نہیں بکا وہ اسٹاک میں باقی ہے، نقصان نہیں — اس کی مالیت اوپر الگ دکھائی گئی ہے تاکہ اصل صورت صاف نظر آئے۔'
+              : 'Profit = total sale − total purchase payment. Unsold stock remains in inventory, it is not a loss — its value is shown separately above.'}
           </p>
         </div>
       </div>

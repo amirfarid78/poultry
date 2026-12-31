@@ -68,3 +68,13 @@
   }
 }
 
+
+/* Mobile tables (client video 31 Dec 2026): amounts were cut off on phone
+   width ("Rs ,925"). Shrink cell padding/font so tables fit; numbers never
+   wrap or truncate. */
+@media (max-width: 640px) {
+  table { font-size: 11px; }
+  table th, table td { padding: 6px 4px !important; }
+  .overflow-x-auto { -webkit-overflow-scrolling: touch; max-width: 100%; }
+}
+table td, table th { overflow-wrap: normal; }

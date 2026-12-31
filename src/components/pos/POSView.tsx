@@ -103,6 +103,7 @@ export const POSView: React.FC<POSViewProps> = ({
   const liveInvoices = invoices.filter((i) => !i.isVoid);
   const voidedInvoices = invoices.filter((i) => i.isVoid);
   const [showVoided, setShowVoided] = useState(false);
+  const [visibleInvoices, setVisibleInvoices] = useState(20);
   // BR-LIVE is the sellable live-bird stock row.
   const brLive = inventory.find((i) => i.code === 'BR-LIVE');
   const availableStockKg = brLive ? brLive.currentWeightKg : null;
@@ -1465,6 +1466,7 @@ export const POSView: React.FC<POSViewProps> = ({
             </div>
             {/* Round-figure bill (client 31 Dec 2026): one tap sets the
                 discount so the total lands on a round figure below. */}
+            {(calc.totalAmount + calc.discountAmount) > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[10px] font-bold text-rose-800">
                 {isUrdu ? 'بل راؤنڈ کریں:' : 'Round bill:'}
@@ -1480,12 +1482,15 @@ export const POSView: React.FC<POSViewProps> = ({
                     onClick={() => setDiscountAmount(grossTotal - target)}
                     className="flex-1 min-w-[92px] px-2 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:opacity-40 text-white text-[11px] font-bold transition"
                   >
-                    <span className="font-mono">{target.toLocaleString()}</span>
-                    {isUrdu ? ` (${step.toLocaleString()})` : ` (${step})`}
+                    <span dir="ltr" className="font-mono whitespace-nowrap">
+                      {isUrdu ? `قریب ${step.toLocaleString()}: ` : `Near ${step}: `}
+                      {target.toLocaleString()}
+                    </span>
                   </button>
                 );
               })}
             </div>
+            )}
             <p className="text-[10px] text-slate-500">
               {isUrdu
                 ? 'یہ رقم کل بل سے کم ہوگی اور کھاتے کے بقایا میں بھی کم آئے گی۔ راؤنڈ بٹن دبائیں تو رعایت خود اتنی لگ جائے گی کہ بل راؤنڈ فگر ہو جائے۔'
@@ -1716,21 +1721,21 @@ export const POSView: React.FC<POSViewProps> = ({
                 <th className="p-2.5 border-b">{isUrdu ? 'بل نمبر' : 'Inv #'}</th>
                 <th className="p-2.5 border-b">{isUrdu ? 'تاریخ' : 'Date'}</th>
                 <th className="p-2.5 border-b">{isUrdu ? 'گاہک' : 'Customer'}</th>
-                <th className="p-2.5 border-b text-right">{isUrdu ? 'ریٹ' : 'Rate'}</th>
+                <th className="p-2.5 border-b text-right hidden md:table-cell">{isUrdu ? 'ریٹ' : 'Rate'}</th>
                 <th className="p-2.5 border-b text-right">{isUrdu ? 'وزن' : 'Weight'}</th>
                 <th className="p-2.5 border-b text-right">{isUrdu ? 'کل رقم' : 'Total'}</th>
-                <th className="p-2.5 border-b text-right">{isUrdu ? 'موقع پر وصولی' : 'Paid at sale'}</th>
-                <th className="p-2.5 border-b text-right">{isUrdu ? 'نیا بقایا' : 'New Balance'}</th>
+                <th className="p-2.5 border-b text-right hidden md:table-cell">{isUrdu ? 'موقع پر وصولی' : 'Paid at sale'}</th>
+                <th className="p-2.5 border-b text-right hidden md:table-cell">{isUrdu ? 'نیا بقایا' : 'New Balance'}</th>
                 <th className="p-2.5 border-b text-center">{isUrdu ? 'اقدامات' : 'Actions'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {(showVoided ? invoices : liveInvoices).slice().reverse().map((inv) => {
+              {(showVoided ? invoices : liveInvoices).slice().reverse().slice(0, visibleInvoices).map((inv) => {
                 const totRec = (inv.receivedCash || 0) + (inv.receivedAC || 0);
                 const cust = parties.find((p) => p.id === inv.customerId);
                 return (
                   <tr key={inv.id} className={`hover:bg-slate-50 transition ${inv.isVoid ? 'opacity-55 bg-slate-50' : ''}`}>
-                    <td className="p-2.5 font-mono font-bold text-slate-900">
+                    <td className="p-2.5 font-mono font-bold text-slate-900 whitespace-nowrap" dir="ltr">
                       {inv.invoiceNumber}
                       {inv.isVoid && (
                         <span className="ml-1 text-[9px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">
@@ -1738,13 +1743,13 @@ export const POSView: React.FC<POSViewProps> = ({
                         </span>
                       )}
                     </td>
-                    <td className="p-2.5 text-slate-600">{inv.invoiceDate}</td>
+                    <td className="p-2.5 text-slate-600 whitespace-nowrap" dir="ltr">{inv.invoiceDate}</td>
                     <td className="p-2.5 font-semibold text-slate-800">
                       {inv.customerUrduName ? `${inv.customerUrduName}` : inv.customerName}
                     </td>
-                    <td className="p-2.5 text-right font-mono">Rs {inv.saleRatePer40kg.toLocaleString()}</td>
-                    <td className="p-2.5 text-right font-mono font-bold text-slate-900">{inv.netWeightKg} kg</td>
-                    <td className="p-2.5 text-right font-mono font-extrabold text-emerald-800">
+                    <td className="p-2.5 text-right font-mono whitespace-nowrap hidden md:table-cell" dir="ltr">Rs {inv.saleRatePer40kg.toLocaleString()}</td>
+                    <td className="p-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap" dir="ltr">{inv.netWeightKg} kg</td>
+                    <td className="p-2.5 text-right font-mono font-extrabold text-emerald-800 whitespace-nowrap" dir="ltr">
                       Rs {inv.totalAmount.toLocaleString()}
                       {(inv.chargesTotal || 0) > 0 && (
                         <div className="text-[10px] font-bold text-amber-700 font-sans">
@@ -1752,10 +1757,10 @@ export const POSView: React.FC<POSViewProps> = ({
                         </div>
                       )}
                     </td>
-                    <td className="p-2.5 text-right font-mono text-slate-700">
+                    <td className="p-2.5 text-right font-mono text-slate-700 whitespace-nowrap hidden md:table-cell" dir="ltr">
                       Rs {totRec.toLocaleString()}
                     </td>
-                    <td className="p-2.5 text-right font-mono font-bold">
+                    <td className="p-2.5 text-right font-mono font-bold whitespace-nowrap hidden md:table-cell" dir="ltr">
                       <span className={inv.newBalance < 0 ? 'text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded' : 'text-slate-900'}>
                         {formatPKR(inv.newBalance, true, language)}
                       </span>
@@ -1834,6 +1839,17 @@ export const POSView: React.FC<POSViewProps> = ({
             </tbody>
           </table>
         </div>
+        {(showVoided ? invoices : liveInvoices).length > visibleInvoices && (
+          <button
+            type="button"
+            onClick={() => setVisibleInvoices((v) => v + 50)}
+            className="w-full py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-black transition"
+          >
+            {isUrdu
+              ? `مزید دیکھیں (${visibleInvoices} / ${(showVoided ? invoices : liveInvoices).length})`
+              : `Show more (${visibleInvoices} / ${(showVoided ? invoices : liveInvoices).length})`}
+          </button>
+        )}
       </div>
 
       {/* DEDICATED PRINT & PREVIEW INVOICE MODAL */}

@@ -105,10 +105,10 @@ function downloadCsv(filename: string, headers: string[], rows: (string | number
   downloadFile(csv, filename, 'text/csv;charset=utf-8;');
 }
 
-const thCls = 'py-2 px-2 text-right font-bold text-slate-500 whitespace-nowrap';
-const thLeftCls = 'py-2 px-2 text-left font-bold text-slate-500 whitespace-nowrap';
-const tdCls = 'py-1.5 px-2 text-right font-mono whitespace-nowrap';
-const tdLeftCls = 'py-1.5 px-2 text-left whitespace-nowrap';
+const thCls = 'py-2 px-1 sm:px-2 text-right font-bold text-slate-500 whitespace-nowrap';
+const thLeftCls = 'py-2 px-1 sm:px-2 text-left font-bold text-slate-500 whitespace-nowrap';
+const tdCls = 'py-1.5 px-1 sm:px-2 text-right font-mono whitespace-nowrap';
+const tdLeftCls = 'py-1.5 px-1 sm:px-2 text-left whitespace-nowrap';
 
 const ActionButtons: React.FC<{
   isUrdu: boolean;
@@ -201,10 +201,10 @@ export const ReportsView: React.FC<ReportsViewProps> = (props) => {
               <BarChart3 className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-xl font-black text-slate-900">
+              <h2 className="text-xl font-black text-slate-900 leading-[1.9]">
                 {isUrdu ? 'رپورٹس' : 'Reports'}
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 leading-relaxed mt-1">
                 {isUrdu
                   ? 'تمام رپورٹس موجودہ ریکارڈ سے خودکار بنتی ہیں — مدت منتخب کریں، پرنٹ یا CSV لیں۔'
                   : 'All reports derive live from your records — pick a period, print or export CSV.'}
@@ -314,9 +314,9 @@ const ProfitTab: React.FC<TabProps> = ({ invoices, purchases, expenses, range, i
   const rowCells = (r: DailyProfitRow) => (
     <>
       <td className={tdLeftCls}>{r.date}</td>
-      <td className={tdCls}>{kg(r.purchaseKg)}</td>
+      <td className={`${tdCls} hidden sm:table-cell`}>{kg(r.purchaseKg)}</td>
       <td className={tdCls}>{num(r.purchaseRs)}</td>
-      <td className={tdCls}>{kg(r.saleKg)}</td>
+      <td className={`${tdCls} hidden sm:table-cell`}>{kg(r.saleKg)}</td>
       <td className={tdCls}>{num(r.saleRs)}</td>
       <td className={`${tdCls} ${r.shortageKg < 0 ? 'text-amber-700 font-bold' : ''}`}>
         {kg(r.shortageKg)}
@@ -324,7 +324,7 @@ const ProfitTab: React.FC<TabProps> = ({ invoices, purchases, expenses, range, i
       <td className={`${tdCls} font-bold ${r.grossProfit < 0 ? 'text-rose-700' : 'text-emerald-800'}`}>
         {num(r.grossProfit)}
       </td>
-      <td className={tdCls}>{num(r.expenses)}</td>
+      <td className={`${tdCls} hidden sm:table-cell`}>{num(r.expenses)}</td>
       <td className={`${tdCls} font-black ${r.netProfit < 0 ? 'text-rose-700' : 'text-emerald-900'}`}>
         {num(r.netProfit)}
       </td>
@@ -369,13 +369,13 @@ const ProfitTab: React.FC<TabProps> = ({ invoices, purchases, expenses, range, i
           <thead>
             <tr className="border-b border-emerald-100 bg-emerald-50/60">
               <th className={thLeftCls}>{showMonthly ? (isUrdu ? 'مہینہ' : 'Month') : isUrdu ? 'تاریخ' : 'Date'}</th>
-              <th className={thCls}>{isUrdu ? 'خریدا کلو' : 'Purchased kg'}</th>
+              <th className={`${thCls} hidden sm:table-cell`}>{isUrdu ? 'خریدا کلو' : 'Purchased kg'}</th>
               <th className={thCls}>{isUrdu ? 'خریداری روپے' : 'Purchase Rs'}</th>
-              <th className={thCls}>{isUrdu ? 'بکا کلو' : 'Sold kg'}</th>
+              <th className={`${thCls} hidden sm:table-cell`}>{isUrdu ? 'بکا کلو' : 'Sold kg'}</th>
               <th className={thCls}>{isUrdu ? 'فروخت روپے' : 'Sale Rs'}</th>
-              <th className={thCls}>{isUrdu ? 'کمی کلو' : 'Shortage kg'}</th>
+              <th className={thCls}>{isUrdu ? 'باقی/کمی کلو' : 'Remaining kg'}</th>
               <th className={thCls}>{isUrdu ? 'منافع (فروخت−خرید)' : 'Gross profit'}</th>
-              <th className={thCls}>{isUrdu ? 'اخراجات' : 'Expenses'}</th>
+              <th className={`${thCls} hidden sm:table-cell`}>{isUrdu ? 'اخراجات' : 'Expenses'}</th>
               <th className={thCls}>{isUrdu ? 'خالص منافع' : 'Net profit'}</th>
             </tr>
           </thead>
@@ -387,13 +387,13 @@ const ProfitTab: React.FC<TabProps> = ({ invoices, purchases, expenses, range, i
             ))}
             <tr className="bg-emerald-100 font-black border-t-2 border-emerald-300">
               <td className={tdLeftCls}>{isUrdu ? 'کل میزان' : 'TOTAL'}</td>
-              <td className={tdCls}>{kg(report.totals.purchaseKg)}</td>
+              <td className={`${tdCls} hidden sm:table-cell`}>{kg(report.totals.purchaseKg)}</td>
               <td className={tdCls}>{num(report.totals.purchaseRs)}</td>
-              <td className={tdCls}>{kg(report.totals.saleKg)}</td>
+              <td className={`${tdCls} hidden sm:table-cell`}>{kg(report.totals.saleKg)}</td>
               <td className={tdCls}>{num(report.totals.saleRs)}</td>
               <td className={tdCls}>{kg(report.totals.shortageKg)}</td>
               <td className={tdCls}>{num(report.totals.grossProfit)}</td>
-              <td className={tdCls}>{num(report.totals.expenses)}</td>
+              <td className={`${tdCls} hidden sm:table-cell`}>{num(report.totals.expenses)}</td>
               <td className={tdCls}>{num(report.totals.netProfit)}</td>
             </tr>
           </tbody>
@@ -1160,9 +1160,9 @@ const RatesTab: React.FC<TabProps> = ({ mandiRates, invoices, purchases, range, 
               <th className={thLeftCls}>{isUrdu ? 'تاریخ' : 'Date'}</th>
               <th className={thCls}>{isUrdu ? 'منڈی ریٹ /40کلو' : 'Mandi /40kg'}</th>
               <th className={thCls}>{isUrdu ? 'خرید ریٹ /40کلو' : 'Purchase /40kg'}</th>
-              <th className={thCls}>{isUrdu ? 'خریدا کلو' : 'Purchased kg'}</th>
+              <th className={`${thCls} hidden sm:table-cell`}>{isUrdu ? 'خریدا کلو' : 'Purchased kg'}</th>
               <th className={thCls}>{isUrdu ? 'فروخت ریٹ /40کلو' : 'Sale /40kg'}</th>
-              <th className={thCls}>{isUrdu ? 'بکا کلو' : 'Sold kg'}</th>
+              <th className={`${thCls} hidden sm:table-cell`}>{isUrdu ? 'بکا کلو' : 'Sold kg'}</th>
             </tr>
           </thead>
           <tbody>
@@ -1311,7 +1311,7 @@ const TopTab: React.FC<TabProps & { today: string }> = (props) => {
                       {i + 1}. {isUrdu ? r.urduName || r.name : r.name}
                     </td>
                     <td className={`${tdCls} font-black`}>{num(r.purchaseRs)}</td>
-                    <td className={tdCls}>{kg(r.purchaseKg)}</td>
+                    <td className={`${tdCls} hidden sm:table-cell`}>{kg(r.purchaseKg)}</td>
                     <td className={tdCls}>{num(r.paid)}</td>
                     <td className={tdCls}>{num(r.balance)}</td>
                   </tr>
