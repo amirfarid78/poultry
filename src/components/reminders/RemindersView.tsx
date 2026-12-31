@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, CalendarDays, Check, Plus, Trash2, Undo2 } from 'lucide-react';
+import { BellRing, CalendarDays, Check, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react';
 import { todayPKT, urduShortDate } from '../../utils/calculations';
 import {
   Reminder,
@@ -29,6 +29,12 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ language, partyNam
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [dueDate, setDueDate] = useState('');
+  // Edit modal state (same fields, prefilled from the tapped card)
+  const [editing, setEditing] = useState<Reminder | null>(null);
+  const [eName, setEName] = useState('');
+  const [eAmount, setEAmount] = useState('');
+  const [eNote, setENote] = useState('');
+  const [eDueDate, setEDueDate] = useState('');
   const today = todayPKT();
 
   const sorted = useMemo(() => sortReminders(reminders, today), [reminders, today]);
@@ -57,6 +63,33 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ language, partyNam
     setAmount('');
     setNote('');
     setDueDate('');
+  };
+
+  const startEdit = (r: Reminder) => {
+    setEditing(r);
+    setEName(r.name);
+    setEAmount(r.amount ? String(r.amount) : '');
+    setENote(r.note);
+    setEDueDate(r.dueDate || '');
+  };
+
+  const saveEdit = () => {
+    if (!editing || (!eName.trim() && !eNote.trim())) return;
+    const amt = parseFloat(eAmount);
+    persist(
+      reminders.map((r) =>
+        r.id === editing.id
+          ? {
+              ...r, // same id, done state and createdAt preserved
+              name: eName.trim(),
+              amount: Number.isFinite(amt) && amt > 0 ? Math.round(amt) : undefined,
+              note: eNote.trim(),
+              dueDate: eDueDate || undefined,
+            }
+          : r,
+      ),
+    );
+    setEditing(null);
   };
 
   const toggleDone = (id: string) =>
@@ -208,6 +241,14 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ language, partyNam
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
+                    onClick={() => startEdit(r)}
+                    className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 text-[11px] font-bold flex items-center gap-1 transition"
+                    title={isUrdu ? 'ترمیم کریں' : 'Edit'}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    {isUrdu ? 'ترمیم' : 'Edit'}
+                  </button>
+                  <button
                     onClick={() => toggleDone(r.id)}
                     className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition ${
                       r.done
@@ -229,6 +270,98 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ language, partyNam
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Edit modal */}
+      {editing && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
+          dir={isUrdu ? 'rtl' : 'ltr'}
+          onClick={() => setEditing(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-3 my-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-slate-900 flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-emerald-700" />
+                {isUrdu ? 'یاددہانی میں ترمیم' : 'Edit reminder'}
+              </h3>
+              <button
+                onClick={() => setEditing(null)}
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
+                title={isUrdu ? 'منسوخ' : 'Cancel'}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {isUrdu ? 'نام / پارٹی' : 'Name / Party'}
+              </label>
+              <input
+                className={inputCls}
+                value={eName}
+                onChange={(e) => setEName(e.target.value)}
+                list="reminder-party-names"
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {isUrdu ? 'رقم (روپے) — اختیاری' : 'Amount (Rs) — optional'}
+              </label>
+              <input
+                className={inputCls}
+                type="number"
+                inputMode="numeric"
+                min="0"
+                value={eAmount}
+                onChange={(e) => setEAmount(e.target.value)}
+                placeholder="0"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {isUrdu ? 'نوٹ' : 'Note'}
+              </label>
+              <input
+                className={inputCls}
+                value={eNote}
+                onChange={(e) => setENote(e.target.value)}
+                placeholder={isUrdu ? 'مثلاً: پیمنٹ کا وعدہ' : 'e.g. payment promised'}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {isUrdu ? 'تاریخ وعدہ — اختیاری' : 'Promise date — optional'}
+              </label>
+              <input
+                className={inputCls}
+                type="date"
+                value={eDueDate}
+                onChange={(e) => setEDueDate(e.target.value)}
+              />
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                onClick={saveEdit}
+                disabled={!eName.trim() && !eNote.trim()}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+              >
+                <Check className="w-4 h-4" />
+                {isUrdu ? 'تبدیلی محفوظ کریں' : 'Save changes'}
+              </button>
+              <button
+                onClick={() => setEditing(null)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold transition"
+              >
+                {isUrdu ? 'منسوخ' : 'Cancel'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
