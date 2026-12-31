@@ -207,3 +207,65 @@ export function restoreDocQueue(state: AppState): {
   );
   return { queue: items.map(({ table, doc }) => ({ table, doc })), skippedVoid };
 }
+
+// ============================================================================
+// Auto-backup scheduling + retention (pure logic, unit-tested)
+// Web-app reality: nothing runs while the app is closed, so the auto-backup
+// check happens on app open (and hourly while open). A backup is due when
+// the last auto-backup is >= 24h old. Retention: auto-backups older than
+// 30 days are deleted so phone storage never fills; manual backups are
+// kept unless the owner turns their محفوظ رکھیں (keep) toggle off.
+// ============================================================================
+
+export const AUTO_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const BACKUP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const AUTO_BACKUP_ENABLED_KEY = 'mm_auto_backup_enabled';
+export const LAST_AUTO_BACKUP_KEY = 'mm_last_auto_backup_at';
+export const BACKUP_STORAGE_WARNING_KEY = 'mm_backup_storage_warning';
+
+export interface StoredBackupMeta {
+  id: string;
+  createdAt: string; // ISO
+  type: 'auto' | 'manual';
+  keep: boolean; // محفوظ رکھیں — exempt from 30-day deletion
+  size: number; // bytes of stored JSON
+  counts: BackupCounts;
+  filename: string;
+}
+
+/** Due when never run, or last auto-backup is at least 24h old. */
+export function isAutoBackupDue(
+  lastAutoAt: string | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!lastAutoAt) return true;
+  const last = new Date(lastAutoAt).getTime();
+  if (Number.isNaN(last)) return true;
+  return now.getTime() - last >= AUTO_BACKUP_INTERVAL_MS;
+}
+
+/** Next due time (ISO) given the last auto-backup, or null if due now. */
+export function nextAutoBackupAt(
+  lastAutoAt: string | null | undefined,
+  now: Date = new Date()
+): string | null {
+  if (isAutoBackupDue(lastAutoAt, now)) return null;
+  return new Date(new Date(lastAutoAt as string).getTime() + AUTO_BACKUP_INTERVAL_MS).toISOString();
+}
+
+/**
+ * Which stored backups the 30-day retention should delete: auto-backups
+ * strictly older than 30 days, plus manual ones older than 30 days whose
+ * keep toggle is off. Exactly 30 days old is kept (boundary).
+ */
+export function selectBackupsToPrune(
+  metas: StoredBackupMeta[],
+  now: Date = new Date()
+): StoredBackupMeta[] {
+  return metas.filter((m) => {
+    const created = new Date(m.createdAt).getTime();
+    if (Number.isNaN(created)) return false;
+    if (now.getTime() - created <= BACKUP_RETENTION_MS) return false;
+    return m.type === 'auto' ? !m.keep : !m.keep;
+  });
+}

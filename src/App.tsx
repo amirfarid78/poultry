@@ -70,6 +70,7 @@ import {
   snapshotState,
 } from './lib/remote';
 import type { EmployeeAdvance } from './lib/db';
+import { runAutoBackupIfDue } from './lib/backupStore';
 
 // ---------------------------------------------------------------------------
 // P0-4: account effects engine (SQA fix 2026-11-22).
@@ -326,6 +327,19 @@ function AppShell() {
     broilerStockRef.current =
       appState.inventory.find((i) => i.code === 'BR-LIVE' || i.id === 'inv-item-1') ?? null;
   }, [appState]);
+
+  // Auto-backup (owner only): web apps cannot run while closed, so check on
+  // open (short delay so server data has loaded) and hourly while open.
+  // Silent + non-blocking; creates a backup if the last auto one is >=24h
+  // old and prunes backups older than 30 days. See lib/backupStore.ts.
+  useEffect(() => {
+    if (role !== 'owner' || !session) return;
+    const email = session.user?.email ?? null;
+    const run = () => { void runAutoBackupIfDue(stateRef.current, email).catch(() => {}); };
+    const first = setTimeout(run, 15000);
+    const hourly = setInterval(run, 60 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(hourly); };
+  }, [role, session]);
 
   /** Pull every collection from Supabase and reconcile (server wins). */
   const refreshFromServer = React.useCallback(async () => {

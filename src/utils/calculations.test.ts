@@ -1,6 +1,6 @@
 import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl, buildLast7DaysKhataLines, normalizeNumericInput, computeRoundFigure, roundToNearest, resolveFinalBill } from './calculations';
 import { sortReminders, dueReminderCount, relativeDueLabel, type Reminder } from './reminders';
-import { buildBackup, validateBackup, backupFilename, restoreDocQueue } from './backup';
+import { buildBackup, validateBackup, backupFilename, restoreDocQueue, isAutoBackupDue, nextAutoBackupAt, selectBackupsToPrune, type StoredBackupMeta } from './backup';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
 import { parseDocNumber, nextFreeDocNumber, isDocNumberCollision, renumberText } from './docNumbers';
 import { reconcileState } from '../lib/remote';
@@ -2196,6 +2196,44 @@ export function runAcceptanceTests() {
       testName: 'Backup: build/validate round-trip, wrong-app/corrupt rejected, legacy ok, void skipped, date order',
       passed,
       details: `queue=${queue.map((q) => q.doc.id).join(',')} skippedVoid=${skippedVoid}`,
+    });
+  }
+
+  // Test 77: auto-backup due-check (>=24h) + 30-day retention prune
+  // (auto deleted, manual keep-toggle exempt, exactly-30-days kept).
+  {
+    const now = new Date('2026-12-31T19:30:00Z');
+    const day = 24 * 60 * 60 * 1000;
+    const meta = (id: string, type: 'auto' | 'manual', ageDays: number, keep: boolean): StoredBackupMeta => ({
+      id, type, keep,
+      createdAt: new Date(now.getTime() - ageDays * day).toISOString(),
+      size: 1024,
+      counts: buildBackup(createBlankState('ur')).metadata.counts,
+      filename: `${id}.json`,
+    });
+    const metas = [
+      meta('auto-old', 'auto', 31, false),      // prune
+      meta('auto-boundary', 'auto', 30, false), // exactly 30d — keep
+      meta('auto-fresh', 'auto', 1, false),     // keep
+      meta('auto-kept', 'auto', 45, true),      // keep toggle exempts
+      meta('manual-kept', 'manual', 60, true),  // keep
+      meta('manual-unkept', 'manual', 31, false), // prune
+      meta('manual-fresh', 'manual', 2, false), // keep (not old enough)
+    ];
+    const pruneIds = selectBackupsToPrune(metas, now).map((m) => m.id).sort().join(',');
+    const passed =
+      isAutoBackupDue(null, now) &&
+      isAutoBackupDue('not-a-date', now) &&
+      isAutoBackupDue(new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString(), now) &&
+      !isAutoBackupDue(new Date(now.getTime() - 23 * 60 * 60 * 1000).toISOString(), now) &&
+      nextAutoBackupAt(new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString(), now) ===
+        new Date(now.getTime() + 22 * 60 * 60 * 1000).toISOString() &&
+      nextAutoBackupAt(null, now) === null &&
+      pruneIds === 'auto-old,manual-unkept';
+    results.push({
+      testName: 'Auto-backup: 24h due-check + 30-day prune (manual/keep exempt, boundary kept)',
+      passed,
+      details: `prune=${pruneIds}`,
     });
   }
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { AppState } from '../../services/store';
 import { useAuth } from '../../context/AuthContext';
 import { useBusiness } from '../../context/BusinessContext';
@@ -12,9 +12,23 @@ import {
   buildBackup,
   validateBackup,
   backupFilename,
+  nextAutoBackupAt,
   LAST_BACKUP_KEY,
   type BackupFile,
+  type StoredBackupMeta,
 } from '../../utils/backup';
+import {
+  listStoredBackups,
+  getStoredBackupJson,
+  deleteStoredBackup,
+  setStoredBackupKeep,
+  saveStoredBackup,
+  pruneOldBackups,
+  autoBackupEnabled,
+  setAutoBackupEnabled,
+  lastAutoBackupAt,
+  backupStorageWarning,
+} from '../../lib/backupStore';
 import { loadReminders } from '../../utils/reminders';
 import { loadPartySequence } from '../../lib/partySequence';
 import { supabase } from '../../lib/supabase';
@@ -197,6 +211,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [restoring, setRestoring] = useState(false);
   const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
 
+  // Stored (auto + manual) backups on this device
+  const [storedBackups, setStoredBackups] = useState<StoredBackupMeta[]>([]);
+  const [autoBackupOn, setAutoBackupOn] = useState<boolean>(() => autoBackupEnabled());
+  const [lastAutoAt, setLastAutoAt] = useState<string | null>(() => lastAutoBackupAt());
+  const [storageWarning, setStorageWarning] = useState<string | null>(() => backupStorageWarning());
+
+  const refreshStoredBackups = useCallback(async () => {
+    await pruneOldBackups().catch(() => 0); // 30-day retention on Settings open
+    setStoredBackups(await listStoredBackups());
+    setLastAutoAt(lastAutoBackupAt());
+    setStorageWarning(backupStorageWarning());
+  }, []);
+
+  useEffect(() => {
+    if (isOwner) void refreshStoredBackups();
+  }, [isOwner, refreshStoredBackups]);
+
   // Invoice live/voided breakdown (POS lists live only; this screen used to
   // show a single total, which looked like a different count).
   const liveInvoiceCount = appState.invoices.filter((i) => !i.isVoid).length;
@@ -301,9 +332,87 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
     try { localStorage.setItem(LAST_BACKUP_KEY, backup.metadata.exportedAt); } catch { /* ignore */ }
     setLastBackupAt(backup.metadata.exportedAt);
+    // Also keep this manual backup in the on-device list (download above is
+    // the copy that leaves the phone; the list copy enables 1-tap restore).
+    const json = JSON.stringify(backup);
+    const stored = await saveStoredBackup({
+      id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: backup.metadata.exportedAt,
+      type: 'manual',
+      keep: true,
+      size: new Blob([json]).size,
+      counts: c,
+      filename: file.name,
+    }, json);
+    if (!stored.ok && stored.warning) showNotice(stored.warning, true, 9000);
+    void refreshStoredBackups();
     setBackupInfo(isUrdu
       ? `بیک اپ تیار: ${file.name} (${sizeKb} KB) — پارٹیاں ${c.parties}، بل ${c.invoices}، وصولیاں ${c.receipts}، خریداری ${c.purchases}، یاددہانیاں ${c.reminders}۔`
       : `Backup ready: ${file.name} (${sizeKb} KB) — parties ${c.parties}, invoices ${c.invoices}, receipts ${c.receipts}, purchases ${c.purchases}, reminders ${c.reminders}.`);
+  };
+
+  const storedBackupFile = async (meta: StoredBackupMeta): Promise<File | null> => {
+    const json = await getStoredBackupJson(meta.id);
+    if (!json) {
+      showNotice(isUrdu ? 'یہ بیک اپ فون میں نہیں ملا — شاید حذف ہو چکا ہے۔' : 'Backup not found on this device.', true);
+      void refreshStoredBackups();
+      return null;
+    }
+    return new File([json], meta.filename, { type: 'application/json' });
+  };
+
+  const handleStoredDownload = async (meta: StoredBackupMeta) => {
+    const file = await storedBackupFile(meta);
+    if (file) downloadBackup(file);
+  };
+
+  const handleStoredShare = async (meta: StoredBackupMeta) => {
+    const file = await storedBackupFile(meta);
+    if (!file) return;
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: file.name }); return; } catch { /* fall through */ }
+    }
+    downloadBackup(file);
+  };
+
+  // Restore from the stored list goes through the SAME preview + password
+  // gate as a file restore — no shortcut.
+  const handleStoredRestore = async (meta: StoredBackupMeta) => {
+    const json = await getStoredBackupJson(meta.id);
+    if (!json) {
+      showNotice(isUrdu ? 'یہ بیک اپ فون میں نہیں ملا — شاید حذف ہو چکا ہے۔' : 'Backup not found on this device.', true);
+      void refreshStoredBackups();
+      return;
+    }
+    const res = validateBackup(json);
+    if (!res.ok) {
+      showNotice(res.error, true);
+      return;
+    }
+    setRestorePassword('');
+    setPendingRestore(res.backup);
+  };
+
+  const handleStoredDelete = async (meta: StoredBackupMeta) => {
+    if (!confirm(isUrdu
+      ? `یہ بیک اپ حذف کر دیں؟ (${new Date(meta.createdAt).toLocaleString('ur-PK')})`
+      : `Delete this backup? (${new Date(meta.createdAt).toLocaleString('en-GB')})`)) return;
+    await deleteStoredBackup(meta.id);
+    void refreshStoredBackups();
+  };
+
+  const handleToggleKeep = async (meta: StoredBackupMeta) => {
+    await setStoredBackupKeep(meta.id, !meta.keep);
+    void refreshStoredBackups();
+  };
+
+  const handleToggleAutoBackup = () => {
+    const next = !autoBackupOn;
+    setAutoBackupEnabled(next);
+    setAutoBackupOn(next);
+    showNotice(next
+      ? (isUrdu ? 'خودکار بیک اپ آن ہو گیا — ایپ کھلنے پر ہر 24 گھنٹے بعد بیک اپ بنے گا۔' : 'Auto-backup on — a backup is made on app open every 24 hours.')
+      : (isUrdu ? 'خودکار بیک اپ بند کر دیا گیا۔' : 'Auto-backup turned off.'));
   };
 
   const handleRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -730,6 +839,114 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* AUTO-BACKUP + STORED BACKUPS LIST (owner only) */}
+      {isOwner && (
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+            <div className="flex items-center gap-2">
+              <HardDrive className="w-5 h-5 text-emerald-600" />
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  {isUrdu ? 'خودکار بیک اپ (ہر 24 گھنٹے)' : 'Auto-Backup (every 24 hours)'}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {isUrdu
+                    ? 'ایپ کھلنے پر خودکار بیک اپ بنتا ہے (بند ایپ میں پس منظر میں نہیں چلتا)۔ 30 دن سے پرانے خودکار بیک اپ خود حذف ہو جاتے ہیں تاکہ فون کی جگہ نہ بھرے۔'
+                    : 'Made automatically when the app opens (nothing runs while the app is closed). Auto-backups older than 30 days are deleted automatically.'}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={handleToggleAutoBackup}
+              className={`px-4 py-2 rounded-xl text-xs font-black text-white transition shadow-sm ${autoBackupOn ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-400 hover:bg-slate-500'}`}
+            >
+              {autoBackupOn ? (isUrdu ? 'خودکار بیک اپ: آن' : 'Auto-backup: ON') : (isUrdu ? 'خودکار بیک اپ: بند' : 'Auto-backup: OFF')}
+            </button>
+          </div>
+
+          <div className="text-[11px] text-slate-600 space-y-1">
+            <p>
+              <b>{isUrdu ? 'آخری خودکار بیک اپ: ' : 'Last auto-backup: '}</b>
+              {lastAutoAt
+                ? new Date(lastAutoAt).toLocaleString(isUrdu ? 'ur-PK' : 'en-GB')
+                : (isUrdu ? 'ابھی تک کوئی نہیں — اگلی بار ایپ کھلنے پر بن جائے گا' : 'none yet — will be made next time the app opens')}
+            </p>
+            {autoBackupOn && lastAutoAt && (
+              <p>
+                <b>{isUrdu ? 'اگلا خودکار بیک اپ: ' : 'Next auto-backup: '}</b>
+                {(() => {
+                  const next = nextAutoBackupAt(lastAutoAt);
+                  return next
+                    ? new Date(next).toLocaleString(isUrdu ? 'ur-PK' : 'en-GB')
+                    : (isUrdu ? 'ایپ کھلتے ہی بن جائے گا' : 'due — will be made when the app opens');
+                })()}
+              </p>
+            )}
+            <p>
+              <b>{isUrdu ? 'محفوظ بیک اپ: ' : 'Stored backups: '}</b>
+              {storedBackups.length}
+              {' · '}
+              {isUrdu ? 'کل جگہ: ' : 'Total size: '}
+              {(storedBackups.reduce((s, b) => s + b.size, 0) / (1024 * 1024)).toFixed(2)} MB
+            </p>
+            {storageWarning && (
+              <p className="font-bold text-red-700 flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {storageWarning}
+              </p>
+            )}
+          </div>
+
+          {storedBackups.length === 0 ? (
+            <p className="text-[11px] text-slate-400">
+              {isUrdu
+                ? 'ابھی اس فون میں کوئی محفوظ بیک اپ نہیں۔ خودکار بیک اپ آن ہے تو ایپ کھلنے پر بن جائے گا، یا اوپر سے مکمل بیک اپ بنا لیں۔'
+                : 'No stored backups on this device yet.'}
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {storedBackups.map((b) => (
+                <div key={b.id} className="flex flex-wrap items-center gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50">
+                  <div className="flex-1 min-w-[180px]">
+                    <p className="text-xs font-black text-slate-900">
+                      {new Date(b.createdAt).toLocaleString(isUrdu ? 'ur-PK' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                      <span className={`mx-2 px-2 py-0.5 rounded-full text-[10px] font-black ${b.type === 'auto' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}`}>
+                        {b.type === 'auto' ? (isUrdu ? 'خودکار' : 'Auto') : (isUrdu ? 'دستی' : 'Manual')}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {Math.max(1, Math.round(b.size / 1024))} KB
+                      {' · '}{isUrdu ? `پارٹیاں ${b.counts.parties}، بل ${b.counts.invoices}، وصولیاں ${b.counts.receipts}، خریداری ${b.counts.purchases}` : `parties ${b.counts.parties}, invoices ${b.counts.invoices}, receipts ${b.counts.receipts}, purchases ${b.counts.purchases}`}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button onClick={() => void handleStoredDownload(b)} className="px-3 py-1.5 rounded-lg bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 font-bold text-[11px] transition">
+                      {isUrdu ? 'ڈاؤن لوڈ' : 'Download'}
+                    </button>
+                    <button onClick={() => void handleStoredShare(b)} className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold text-[11px] transition">
+                      {isUrdu ? 'بھیجیں' : 'Share'}
+                    </button>
+                    <button onClick={() => void handleStoredRestore(b)} disabled={restoring} className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white font-bold text-[11px] transition">
+                      {isUrdu ? 'بحالی' : 'Restore'}
+                    </button>
+                    <button onClick={() => void handleToggleKeep(b)} className={`px-3 py-1.5 rounded-lg border font-bold text-[11px] transition ${b.keep ? 'bg-amber-100 border-amber-400 text-amber-900' : 'bg-white border-slate-300 text-slate-500 hover:bg-slate-100'}`}>
+                      {b.keep ? (isUrdu ? 'محفوظ رکھیں ✓' : 'Keep ✓') : (isUrdu ? 'محفوظ رکھیں' : 'Keep')}
+                    </button>
+                    <button onClick={() => void handleStoredDelete(b)} className="px-3 py-1.5 rounded-lg bg-white border border-red-300 text-red-700 hover:bg-red-50 font-bold text-[11px] transition">
+                      {isUrdu ? 'حذف' : 'Delete'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <p className="text-[10px] text-slate-400">
+                {isUrdu
+                  ? '"محفوظ رکھیں" والے بیک اپ 30 دن بعد بھی حذف نہیں ہوں گے۔ بحالی پر پاس ورڈ لازمی ہے، بالکل فائل والی بحالی کی طرح۔'
+                  : 'Backups marked Keep are exempt from 30-day deletion. Restore always requires your password.'}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* RESTORE PREVIEW + PASSWORD GATE */}
       {pendingRestore && (
