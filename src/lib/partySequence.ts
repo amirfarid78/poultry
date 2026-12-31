@@ -18,6 +18,7 @@ export function loadPartySequence(): Record<string, number> {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: Record<string, number> = {};
     for (const [id, n] of Object.entries(parsed)) {
       if (typeof n === 'number' && Number.isFinite(n) && n > 0) out[id] = n;

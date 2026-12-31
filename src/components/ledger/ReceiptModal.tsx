@@ -62,10 +62,21 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     setAdjEdited(false);
   }, [isOpen, preselectedPartyId]);
 
-  if (!isOpen) return null;
-
+  // NOTE: every hook must stay ABOVE the `if (!isOpen) return null`
+  // below. This modal stays mounted while closed; a hook after the
+  // early return changes the hook count on open and React crashes
+  // the whole app (error #310, client crash 31 Dec 2026 when the
+  // round-figure auto-fill effect was added after the return).
   const selectedParty = parties.find((p) => p.id === partyId) || parties[0];
   const curBal = selectedParty?.currentBalance || 0;
+
+  // Auto-fill adjustment = remaining difference (final balance 0)
+  // until the user edits the اوپر نیچے field by hand.
+  useEffect(() => {
+    if (roundOn && !adjEdited) setAdjustment(curBal - (amount || 0));
+  }, [roundOn, adjEdited, curBal, amount]);
+
+  if (!isOpen) return null;
   
   // New balance calculation:
   // If customer: paying reduces their balance: curBal - amount
@@ -80,12 +91,6 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   );
   const finalBalance = round.finalBalance;
   const showRound = curBal > 0 && amount > 0 && round.difference !== 0;
-
-  // Auto-fill adjustment = remaining difference (final balance 0)
-  // until the user edits the اوپر نیچے field by hand.
-  useEffect(() => {
-    if (roundOn && !adjEdited) setAdjustment(curBal - (amount || 0));
-  }, [roundOn, adjEdited, curBal, amount]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

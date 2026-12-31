@@ -33,8 +33,9 @@ export class ErrorBoundary extends React.Component<Props, State> {
     // Destructive and irreversible: unsynced outbox writes live only in
     // localStorage/IndexedDB, so confirm explicitly before wiping them.
     const confirmed = window.confirm(
-      'Clear all local data and reload?\n\nAny changes that have not synced to the server yet will be permanently lost. ' +
-        'Only continue if you have confirmed your data is safely on the server.'
+      'خبردار! یہ بٹن صرف آخری حل ہے۔\n\n' +
+        'فون کا سارا مقامی ڈیٹا مٹ جائے گا۔ جو اندراج ابھی سرور پر نہیں گئے (سنک باقی ہیں) وہ ہمیشہ کے لیے ختم ہو جائیں گے۔\n\n' +
+        'پہلے "ایپ دوبارہ چلائیں" والا بٹن آزمائیں۔ کیا آپ واقعی مقامی ڈیٹا مٹانا چاہتے ہیں؟'
     );
     if (!confirmed) return;
     try {
@@ -62,11 +63,19 @@ export class ErrorBoundary extends React.Component<Props, State> {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl border border-red-200 shadow-xl p-6 max-w-lg w-full">
-          <h2 className="text-base font-bold text-red-700 mb-1">Something went wrong</h2>
-          <p className="text-xs text-slate-500 mb-3">
-            The app hit an unexpected error. Your data on the server is safe.
+          <h2 className="text-lg font-black text-red-700 mb-1" dir="rtl">
+            کچھ خرابی آ گئی ہے
+          </h2>
+          <p className="text-sm text-slate-600 mb-3" dir="rtl">
+            سرور پر آپ کا ڈیٹا محفوظ ہے۔ نیچے سبز بٹن دبا کر ایپ دوبارہ چلائیں۔
           </p>
-          <pre className="text-[11px] bg-slate-900 text-red-300 rounded-xl p-3 overflow-auto max-h-40 mb-2">
+          <button
+            onClick={this.handleReload}
+            className="w-full px-4 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-base mb-3"
+          >
+            ایپ دوبارہ چلائیں (Reload app)
+          </button>
+          <pre className="text-[11px] bg-slate-900 text-red-300 rounded-xl p-3 overflow-auto max-h-40 mb-2" dir="ltr">
             {error.name}: {error.message}
           </pre>
           {componentStack && (
@@ -74,25 +83,17 @@ export class ErrorBoundary extends React.Component<Props, State> {
               <summary className="text-xs font-semibold text-slate-600 cursor-pointer">
                 Technical details (for support)
               </summary>
-              <pre className="text-[10px] bg-slate-50 text-slate-600 rounded-xl p-3 overflow-auto max-h-40 mt-1 whitespace-pre-wrap">
+              <pre className="text-[10px] bg-slate-50 text-slate-600 rounded-xl p-3 overflow-auto max-h-40 mt-1 whitespace-pre-wrap" dir="ltr">
                 {componentStack}
               </pre>
             </details>
           )}
-          <div className="flex gap-2">
-            <button
-              onClick={this.handleReload}
-              className="flex-1 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm"
-            >
-              Reload app
-            </button>
-            <button
-              onClick={this.handleResetData}
-              className="flex-1 px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold rounded-xl text-sm"
-            >
-              Clear local data & reload — unsynced changes will be lost
-            </button>
-          </div>
+          <button
+            onClick={this.handleResetData}
+            className="text-[11px] text-slate-400 underline underline-offset-2 hover:text-red-600"
+          >
+            مقامی ڈیٹا مٹا کر دوبارہ چلائیں — خبردار: سنک نہ ہوئے اندراج ختم ہو جائیں گے
+          </button>
         </div>
       </div>
     );

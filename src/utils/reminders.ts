@@ -24,7 +24,23 @@ export function loadReminders(): Reminder[] {
     const raw = localStorage.getItem(REMINDERS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    // Shape-validate every item: corrupt/old-shape storage must yield
+    // an empty (or cleaned) list, never a render crash.
+    return parsed
+      .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
+      .map((r) => ({
+        id: typeof r.id === 'string' ? r.id : `rem-${Math.random().toString(36).slice(2, 9)}`,
+        name: typeof r.name === 'string' ? r.name : '',
+        amount: typeof r.amount === 'number' && Number.isFinite(r.amount) ? r.amount : undefined,
+        note: typeof r.note === 'string' ? r.note : '',
+        dueDate:
+          typeof r.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dueDate)
+            ? r.dueDate
+            : undefined,
+        done: r.done === true,
+        createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
+      }));
   } catch {
     return [];
   }
