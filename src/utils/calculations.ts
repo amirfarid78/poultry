@@ -336,6 +336,98 @@ export function generateInvoiceWhatsAppUrl(data: {
   return `https://wa.me/${normPhone}?text=${encodeURIComponent(message)}`;
 }
 
+const URDU_MONTHS = ['جنوری', 'فروری', 'مارچ', 'اپریل', 'مئی', 'جون', 'جولائی', 'اگست', 'ستمبر', 'اکتوبر', 'نومبر', 'دسمبر'];
+
+/** "28 دسمبر" from a YYYY-MM-DD date string. */
+export function urduShortDate(isoDate: string): string {
+  const [, m, d] = isoDate.split('-').map(Number);
+  return `${d} ${URDU_MONTHS[(m || 1) - 1]}`;
+}
+
+export interface KhataDetailEntry {
+  entryDate: string;
+  detail?: string;
+  detailUrdu?: string;
+  debit: number;
+  credit: number;
+  runningBalance?: number;
+  refType?: string;
+  rate?: number;
+  weightKg?: number;
+  isVoid?: boolean;
+  createdAt?: string;
+}
+
+/**
+ * Plain, simple last-7-days khata lines for the WhatsApp message — customers
+ * asked for the full detail in the message itself ("ہمیں پوری ڈیٹیل چاہیے")
+ * and could not follow the PDF. One short line per entry, chronological,
+ * with the running balance after each line. Void/reversal rows excluded.
+ */
+export function buildLast7DaysKhataLines(
+  entries: KhataDetailEntry[],
+  partyType: 'customer' | 'supplier' = 'customer',
+  today: string = todayPKT()
+): string[] {
+  const from = new Date(`${today}T00:00:00Z`);
+  from.setUTCDate(from.getUTCDate() - 6);
+  const fromStr = from.toISOString().split('T')[0];
+
+  const recent = entries
+    .filter((e) => !e.isVoid && !isVoidReversalRow(e) && e.entryDate >= fromStr && e.entryDate <= today)
+    .sort((a, b) => a.entryDate.localeCompare(b.entryDate) || (a.createdAt || '').localeCompare(b.createdAt || ''));
+
+  if (recent.length === 0) return ['پچھلے 7 دن میں کوئی اندراج نہیں۔'];
+
+  const capped = recent.slice(-20);
+  const lines: string[] = [];
+  if (recent.length > capped.length) lines.push('مزید تفصیل لنک میں ہے۔');
+
+  for (const e of capped) {
+    const date = urduShortDate(e.entryDate);
+    const amount = Math.round(Math.max(e.debit || 0, e.credit || 0));
+    const amt = `Rs ${amount.toLocaleString()}`;
+    let what: string;
+    switch (e.refType) {
+      case 'invoice':
+        what = e.weightKg
+          ? `مرغی ${e.weightKg} کلو${e.rate ? `، ریٹ ${e.rate.toLocaleString()}/40کلو` : ''} — ${amt}`
+          : `مرغی فروخت — ${amt}`;
+        break;
+      case 'purchase':
+        what = e.weightKg
+          ? `مال آیا ${e.weightKg} کلو${e.rate ? `، ریٹ ${e.rate.toLocaleString()}/40کلو` : ''} — ${amt}`
+          : `مال آیا — ${amt}`;
+        break;
+      case 'receipt':
+      case 'invoice_payment':
+        what = partyType === 'supplier' ? `ادائیگی ${amt}` : `وصولی ${amt}`;
+        break;
+      case 'supplier_payment':
+        what = `ادائیگی ${amt}`;
+        break;
+      case 'invoice_discount':
+        what = `رعایت ${amt}`;
+        break;
+      case 'invoice_charge': {
+        // detailUrdu looks like "اخراجات: لوڈنگ (17 روپے)" — keep just the name.
+        const name = (e.detailUrdu || e.detail || 'خرچ').replace(/^اخراجات:\s*/, '').replace(/\s*\([\d,]+\s*روپے\)\s*$/, '').trim();
+        what = `${name || 'خرچ'} ${amt}`;
+        break;
+      }
+      default: {
+        const name = (e.detailUrdu || e.detail || 'اندراج').split(':')[0].trim();
+        what = `${name} ${amt}`;
+      }
+    }
+    const bal = e.runningBalance !== undefined && e.runningBalance !== null
+      ? ` — بقایا: Rs ${Math.round(e.runningBalance).toLocaleString()}`
+      : '';
+    lines.push(`${date}: ${what}${bal}`);
+  }
+  return lines;
+}
+
 /**
  * Generates WhatsApp URL for Party Ledger Statement
  */
@@ -349,6 +441,9 @@ export function generateLedgerWhatsAppUrl(data: {
   totalCredit: number;
   businessName?: string;
   shareUrl?: string;
+  /** Party's ledger entries — last 7 days are listed plainly in the message. */
+  recentEntries?: KhataDetailEntry[];
+  today?: string;
 }): string {
   const normPhone = normalizePakistanPhone(data.phone);
   const bizName = data.businessName || 'نواز پولٹری (Nawaz Poultry)';
@@ -372,6 +467,9 @@ export function generateLedgerWhatsAppUrl(data: {
     `--------------------------------`,
     `*${balText}*`,
     `--------------------------------`,
+    ...(data.recentEntries
+      ? [`*پچھلے 7 دن کی تفصیل:*`, ...buildLast7DaysKhataLines(data.recentEntries, data.partyType ?? 'customer', data.today), `--------------------------------`]
+      : []),
     data.shareUrl ? `📱 مکمل کھاتہ تفصیل لنک:\n${data.shareUrl}` : null,
     `کسی بھی تصدیق کے لیے رابطہ فرمائیں۔ شکریہ!`
   ].filter(Boolean).join('\n');

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Party, LedgerEntry } from '../../types';
-import { generateLedgerWhatsAppUrl } from '../../utils/calculations';
+import { generateLedgerWhatsAppUrl, buildLast7DaysKhataLines } from '../../utils/calculations';
 import { generateLedgerPDF, brandingFromSettings, loadLogoDataUrl } from '../../utils/pdfGenerator';
 import { useBusiness } from '../../context/BusinessContext';
 import { Printer, Share2, Download, Copy, Check, X } from 'lucide-react';
@@ -50,6 +50,7 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
       partyType: isSupplier ? 'supplier' : 'customer',
       totalDebit,
       totalCredit,
+      recentEntries: entries,
       shareUrl,
       businessName: `${biz.nameUr} (${biz.nameEn})`,
     });
@@ -76,6 +77,9 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
       `*کل جمع (Credit):* Rs ${totalCredit.toLocaleString()}`,
       `--------------------------------`,
       `*${balText}*`,
+      `--------------------------------`,
+      `*پچھلے 7 دن کی تفصیل:*`,
+      ...buildLast7DaysKhataLines(entries, isSupplier ? 'supplier' : 'customer'),
       `--------------------------------`,
       `شکریہ! برائے تصدیق رابطہ فرمائیں۔`,
     ].join('\n');

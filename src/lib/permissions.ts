@@ -14,6 +14,7 @@ export type ViewKey =
   | 'accounting'
   | 'reports'
   | 'hr'
+  | 'reminders'
   | 'tests'
   | 'settings';
 
@@ -45,6 +46,8 @@ export const VIEW_PERMISSIONS: Record<ViewKey, UserRole[]> = {
   // derivations of data every role already sees on the dashboard.
   reports: ALL_ROLES,
   hr: ['owner', 'manager'],
+  // Standalone notes, device-local, no accounting link — everyone may use.
+  reminders: ALL_ROLES,
   tests: ['owner'],
   settings: ['owner', 'manager']
 };

@@ -614,6 +614,7 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
                       currentBalance: c.currentBalance,
                       totalDebit: ledgerTotalsFor(c.id).totalDebit,
                       totalCredit: ledgerTotalsFor(c.id).totalCredit,
+                      recentEntries: ledgerEntries.filter((e) => e.partyId === c.id),
                       businessName: `${biz.nameUr} (${biz.nameEn})`
                     })}
                     target="_blank"

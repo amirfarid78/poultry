@@ -1,4 +1,5 @@
-import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl } from './calculations';
+import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl, buildLast7DaysKhataLines } from './calculations';
+import { sortReminders, dueReminderCount, relativeDueLabel, type Reminder } from './reminders';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
 import { parseDocNumber, nextFreeDocNumber, isDocNumberCollision, renumberText } from './docNumbers';
 import { reconcileState } from '../lib/remote';
@@ -2019,6 +2020,58 @@ export function runAcceptanceTests() {
       testName: 'Route sequence: numbered ascending first, unnumbered alphabetical after',
       passed,
       details: `Expected d,b,e,c,a -> Got ${sorted.map((p) => p.id).join(',')}`,
+    });
+  }
+
+  // Test 71: WHATSAPP KHATA last-7-days detail — sale/receipt/charge lines,
+  // old + void rows excluded, running balance shown; empty case plain.
+  {
+    const entries = [
+      { entryDate: '2026-12-20', refType: 'invoice', weightKg: 50, rate: 14000, debit: 17500, credit: 0, runningBalance: 200000, createdAt: '2026-12-20T10:00:00Z' },
+      { entryDate: '2026-12-28', refType: 'invoice', weightKg: 99, rate: 14700, debit: 36383, credit: 0, runningBalance: 246283, createdAt: '2026-12-28T10:00:00Z' },
+      { entryDate: '2026-12-29', refType: 'invoice_charge', detailUrdu: 'اخراجات: لوڈنگ خرچ (17 روپے)', debit: 17, credit: 0, runningBalance: 246300, createdAt: '2026-12-29T09:00:00Z' },
+      { entryDate: '2026-12-29', refType: 'receipt', debit: 0, credit: 40000, runningBalance: 206300, createdAt: '2026-12-29T12:00:00Z' },
+      { entryDate: '2026-12-30', refType: 'invoice', weightKg: 10, rate: 14700, debit: 3675, credit: 0, runningBalance: 209975, isVoid: true, createdAt: '2026-12-30T10:00:00Z' },
+    ];
+    const lines = buildLast7DaysKhataLines(entries, 'customer', '2026-12-31');
+    const empty = buildLast7DaysKhataLines([], 'customer', '2026-12-31');
+    const msg = decodeURIComponent(generateLedgerWhatsAppUrl({
+      phone: '03001234567', partyName: 'ٹیسٹ گاہک', asOfDate: '2026-12-31',
+      currentBalance: 206300, totalDebit: 36383, totalCredit: 40000,
+      recentEntries: entries, today: '2026-12-31',
+    }).split('?text=')[1]);
+    const passed =
+      lines.length === 3 &&
+      lines[0] === '28 دسمبر: مرغی 99 کلو، ریٹ 14,700/40کلو — Rs 36,383 — بقایا: Rs 246,283' &&
+      lines[1] === '29 دسمبر: لوڈنگ خرچ Rs 17 — بقایا: Rs 246,300' &&
+      lines[2] === '29 دسمبر: وصولی Rs 40,000 — بقایا: Rs 206,300' &&
+      empty[0] === 'پچھلے 7 دن میں کوئی اندراج نہیں۔' &&
+      msg.includes('پچھلے 7 دن کی تفصیل:') && msg.includes(lines[2]);
+    results.push({
+      testName: 'WhatsApp khata: last-7-days sale/charge/receipt lines, void+old excluded, empty plain',
+      passed,
+      details: lines.join(' | '),
+    });
+  }
+
+  // Test 72: یاددہانی sort/count/labels — overdue, today, upcoming, no-date, done last.
+  {
+    const mk = (id: string, dueDate?: string, done = false): Reminder => ({
+      id, name: id, note: '', dueDate, done, createdAt: '2026-12-31T00:00:00Z',
+    });
+    const list = [mk('nodate'), mk('future', '2027-01-03'), mk('today', '2026-12-31'), mk('overdue', '2026-12-29'), mk('doneold', '2026-12-20', true)];
+    const sorted = sortReminders(list, '2026-12-31').map((r) => r.id).join(',');
+    const passed =
+      sorted === 'overdue,today,future,nodate,doneold' &&
+      dueReminderCount(list, '2026-12-31') === 2 &&
+      relativeDueLabel('2026-12-31', '2026-12-31') === 'آج' &&
+      relativeDueLabel('2027-01-01', '2026-12-31') === 'کل' &&
+      relativeDueLabel('2026-12-29', '2026-12-31') === '2 دن گزر گئے' &&
+      relativeDueLabel('2027-01-03', '2026-12-31') === '3 دن باقی';
+    results.push({
+      testName: 'Reminders: overdue>today>upcoming>no-date>done, badge count, Urdu labels',
+      passed,
+      details: `sorted=${sorted} count=${dueReminderCount(list, '2026-12-31')}`,
     });
   }
 

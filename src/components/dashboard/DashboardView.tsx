@@ -14,6 +14,7 @@ import {
   Purchase
 } from '../../types';
 import { formatPKR, generateLedgerWhatsAppUrl, computeTodayKpis, computeFifoProfit, computePurchaseSaleSummary, computePaisaCircle, getPurchaseSalePeriodRange, todayPKT, isVoidReversalRow, sortPartiesBySequence } from '../../utils/calculations';
+import { loadReminders, dueReminderCount } from '../../utils/reminders';
 import { CapitalToolsModal, type CapitalToolTab } from '../common/CapitalToolsModal';
 import { loadPartySequence } from '../../lib/partySequence';
 import { downloadFile } from '../../utils/exportImport';
@@ -478,6 +479,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* یاددہانی banner — due/overdue notes only, no accounting link */}
+      {(() => {
+        const dueCount = dueReminderCount(loadReminders());
+        if (dueCount === 0) return null;
+        return (
+          <button
+            onClick={() => onNavigateTab('reminders')}
+            className="w-full bg-amber-50 border border-amber-300 hover:bg-amber-100 rounded-2xl p-4 shadow-sm flex items-center gap-2 text-right transition"
+          >
+            <span className="bg-rose-600 text-white text-xs font-extrabold min-w-[22px] h-[22px] px-1 rounded-full flex items-center justify-center">{dueCount}</span>
+            <span className="text-sm font-bold text-amber-900">
+              {isUrdu ? `آج ${dueCount} یاددہانیاں ہیں — دیکھنے کے لیے دبائیں` : `${dueCount} reminder(s) due — tap to view`}
+            </span>
+          </button>
+        );
+      })()}
 
       {/* 8 EXECUTIVE KPI CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1310,6 +1328,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             currentBalance: c.currentBalance,
                             totalDebit: totals.totalDebit,
                             totalCredit: totals.totalCredit,
+                            recentEntries: ledgerEntries.filter((e) => e.partyId === c.id),
                             businessName: `${biz.nameUr} (${biz.nameEn})`,
                           });
                           window.open(url, '_blank');

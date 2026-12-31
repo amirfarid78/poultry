@@ -136,6 +136,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
       currentBalance: finalBalance,
       totalDebit,
       totalCredit,
+      recentEntries: ledgerEntries.filter((e) => e.partyId === selectedCustomer.id),
       shareUrl,
       businessName: `${biz.nameUr} (${biz.nameEn})`
     });

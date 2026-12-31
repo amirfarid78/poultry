@@ -40,6 +40,7 @@ import { InventoryView } from './components/inventory/InventoryView';
 import { AccountingView } from './components/accounting/AccountingView';
 import { ReportsView } from './components/reports/ReportsView';
 import { HRView } from './components/hr/HRView';
+import { RemindersView } from './components/reminders/RemindersView';
 import { TestSuiteView } from './components/testing/TestSuiteView';
 import { SettingsView } from './components/settings/SettingsView';
 import { PublicInvoiceModal } from './components/public/PublicInvoiceModal';
@@ -2501,6 +2502,13 @@ function AppShell() {
             onUpdateEmployees={handleUpdateEmployees}
             onDeleteEmployee={handleDeleteEmployee}
             onIssueAdvance={handleIssueEmployeeAdvance}
+          />
+        )}
+
+        {activeTab === 'reminders' && (
+          <RemindersView
+            language={appState.language}
+            partyNames={[...new Set(appState.parties.map((p) => p.urduName || p.name).filter(Boolean))]}
           />
         )}
 

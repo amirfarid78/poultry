@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { UserRole } from '../../types';
 import { VIEW_PERMISSIONS } from '../../lib/permissions';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import SyncBadge from '../common/SyncBadge';
 import { useBusiness } from '../../context/BusinessContext';
+import { loadReminders, dueReminderCount, REMINDERS_CHANGED_EVENT } from '../../utils/reminders';
 import { 
   LayoutDashboard,
   ShoppingCart, 
@@ -25,7 +26,8 @@ import {
   Edit3,
   Fuel,
   FileSpreadsheet,
-  BarChart3
+  BarChart3,
+  BellRing
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -54,6 +56,18 @@ export const Navbar: React.FC<NavbarProps> = ({
   isOffline
 }) => {
   const [showMandiModal, setShowMandiModal] = useState(false);
+  // یاددہانی badge: overdue + due-today notes (device-local storage).
+  const [reminderBadge, setReminderBadge] = useState(0);
+  useEffect(() => {
+    const refresh = () => setReminderBadge(dueReminderCount(loadReminders()));
+    refresh();
+    window.addEventListener(REMINDERS_CHANGED_EVENT, refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener(REMINDERS_CHANGED_EVENT, refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [activeTab]);
   const [tempRate, setTempRate] = useState(todayMandiRate.toString());
   const isUrdu = language === 'ur';
   const { settings: biz } = useBusiness();
@@ -83,6 +97,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'accounting', labelEn: 'Roznamcha & Accounts', labelUr: 'روزنامچہ و حسابات', icon: DollarSign },
     { id: 'reports', labelEn: 'Reports', labelUr: 'رپورٹس', icon: BarChart3 },
     { id: 'hr', labelEn: 'Staff & Payroll', labelUr: 'ملازمین و تنخواہ', icon: Users },
+    { id: 'reminders', labelEn: 'Reminders', labelUr: 'یاددہانی', icon: BellRing },
     { id: 'tests', labelEn: 'Acceptance Tests', labelUr: 'فارمولا ٹیسٹ تصدیق', icon: CheckCircle2 },
     { id: 'settings', labelEn: 'Settings', labelUr: 'ترتیبات و بیک اپ', icon: Settings }
   ];
@@ -218,6 +233,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span className={isUrdu ? 'font-urdu text-[13px]' : ''}>
                   {isUrdu ? item.labelUr : item.labelEn}
                 </span>
+                {item.id === 'reminders' && reminderBadge > 0 && (
+                  <span className="bg-rose-600 text-white text-[10px] font-extrabold min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">
+                    {reminderBadge}
+                  </span>
+                )}
               </button>
             );
           })}
