@@ -14,6 +14,7 @@ import {
   formatPKR,
   generateInvoiceWhatsAppUrl,
   sortPartiesBySequence,
+  sortInvoicesNewestFirst,
 } from '../../utils/calculations';
 import { loadPartySequence } from '../../lib/partySequence';
 import { NumInput } from '../common/NumInput';
@@ -1730,7 +1731,7 @@ export const POSView: React.FC<POSViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {(showVoided ? invoices : liveInvoices).slice().reverse().slice(0, visibleInvoices).map((inv) => {
+              {sortInvoicesNewestFirst(showVoided ? invoices : liveInvoices).slice(0, visibleInvoices).map((inv) => {
                 const totRec = (inv.receivedCash || 0) + (inv.receivedAC || 0);
                 const cust = parties.find((p) => p.id === inv.customerId);
                 return (

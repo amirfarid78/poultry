@@ -1,4 +1,4 @@
-import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl, buildLast7DaysKhataLines, normalizeNumericInput, computeRoundFigure, roundToNearest, resolveFinalBill } from './calculations';
+import { calculateInvoice, computeFifoProfit, computePurchaseSaleSummary, getPurchaseSalePeriodRange, normalizePakistanPhone, isVoidReversalRow, computeAgingBuckets, derivePartyBalance, computePaisaCircle, buildBalanceCorrectionSpecs, buildCapitalMoveSpec, sortPartiesBySequence, formatPKR, generateInvoiceWhatsAppUrl, generateLedgerWhatsAppUrl, buildLast7DaysKhataLines, normalizeNumericInput, computeRoundFigure, roundToNearest, resolveFinalBill, sortInvoicesNewestFirst } from './calculations';
 import { sortReminders, dueReminderCount, relativeDueLabel, type Reminder } from './reminders';
 import { buildBackup, validateBackup, backupFilename, restoreDocQueue, isAutoBackupDue, nextAutoBackupAt, selectBackupsToPrune, type StoredBackupMeta } from './backup';
 import { filterLedgerEntries, DEFAULT_LEDGER_FILTER } from '../components/ledger/ledgerFilter';
@@ -2234,6 +2234,27 @@ export function runAcceptanceTests() {
       testName: 'Auto-backup: 24h due-check + 30-day prune (manual/keep exempt, boundary kept)',
       passed,
       details: `prune=${pruneIds}`,
+    });
+  }
+
+
+  // Recent invoices: newest first (latest 20 on top), regardless of source order
+  {
+    const mk = (n: number, date: string, createdAt = '') =>
+      ({ invoiceNumber: `INV-${n}`, invoiceDate: date, createdAt }) as unknown as Invoice;
+    const shuffled = [
+      mk(2401, '2026-11-19'),
+      mk(2806, '2026-12-31', '2026-12-31T10:00:00Z'),
+      mk(2805, '2026-12-31', '2026-12-31T09:00:00Z'),
+      mk(2700, '2026-12-20'),
+      mk(2807, '2026-12-31', '2026-12-31T10:00:00Z'),
+    ];
+    const order = sortInvoicesNewestFirst(shuffled).map((i) => i.invoiceNumber).join(',');
+    const passed = order === 'INV-2807,INV-2806,INV-2805,INV-2700,INV-2401';
+    results.push({
+      testName: 'Recent invoices sorted newest first (date, createdAt, number tiebreak)',
+      passed,
+      details: `order=${order}`,
     });
   }
 

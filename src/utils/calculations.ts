@@ -1280,3 +1280,26 @@ export function computeRoundFigure(
     journal: { debitAccountCode, creditAccountCode, amount: Math.abs(adj), kind },
   };
 }
+
+/**
+ * Recent-invoices order: NEWEST first. Server fetch already returns
+ * invoice_date/created_at descending, but sort explicitly so local
+ * optimistic inserts (appended) and any source order still show the
+ * latest invoice at the top. Tiebreak: createdAt desc, then numeric
+ * part of invoice number desc.
+ */
+export function sortInvoicesNewestFirst<T extends { invoiceDate: string; createdAt?: string; invoiceNumber: string }>(
+  invoices: T[]
+): T[] {
+  const num = (s: string) => {
+    const m = String(s || '').match(/(\d+)\s*$/);
+    return m ? parseInt(m[1], 10) : 0;
+  };
+  return [...invoices].sort((a, b) => {
+    const d = String(b.invoiceDate || '').localeCompare(String(a.invoiceDate || ''));
+    if (d !== 0) return d;
+    const c = String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    if (c !== 0) return c;
+    return num(b.invoiceNumber) - num(a.invoiceNumber);
+  });
+}
