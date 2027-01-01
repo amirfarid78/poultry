@@ -3,9 +3,6 @@ import { LogIn, Mail, Lock } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useBusiness } from '../../context/BusinessContext';
 
-interface LoginProps {
-  onSwitchToSignup: () => void;
-}
 
 /** Shared auth screen shell used by Login & Signup. */
 export const AuthShell: React.FC<{
@@ -57,7 +54,7 @@ const inputClass =
   'w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 ' +
   'placeholder:text-slate-400 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none';
 
-export const Login: React.FC<LoginProps> = ({ onSwitchToSignup }) => {
+export const Login: React.FC = () => {
   const { signIn } = useAuth();
   const [language, setLanguage] = useState<'en' | 'ur'>('ur');
   const [email, setEmail] = useState('');
@@ -143,13 +140,9 @@ export const Login: React.FC<LoginProps> = ({ onSwitchToSignup }) => {
       </form>
 
       <div className="mt-5 text-center text-xs text-slate-500">
-        {isUrdu ? 'اکاؤنٹ نہیں ہے؟' : "Don't have an account?"}{' '}
-        <button
-          onClick={onSwitchToSignup}
-          className="font-bold text-emerald-700 hover:text-emerald-800 hover:underline"
-        >
-          {isUrdu ? 'نیا اکاؤنٹ بنائیں' : 'Create one'}
-        </button>
+        {isUrdu
+          ? 'نیا اکاؤنٹ صرف مالک بنا سکتا ہے۔ اکاؤنٹ چاہیے تو مالک سے رابطہ کریں۔'
+          : 'New accounts can only be created by the owner. Contact the owner for access.'}
       </div>
     </AuthShell>
   );

@@ -57,8 +57,8 @@ export const UserManagement: React.FC<{ language: 'en' | 'ur'; currentUserId: st
     try {
       await createUserInvite(supabase, inviteEmail, inviteRole);
       setNotice(isUrdu
-        ? `${inviteEmail} کو ${ROLE_LABELS[inviteRole].ur} کے طور پر مدعو کر دیا — وہ اس ای میل سے سائن اپ کریں۔`
-        : `Invited ${inviteEmail} as ${ROLE_LABELS[inviteRole].en} — they should sign up with this email.`);
+        ? `${inviteEmail} کو ${ROLE_LABELS[inviteRole].ur} کے طور پر مدعو کر دیا — اب Supabase ڈیش بورڈ (Authentication ← Users ← Add user) میں اسی ای میل اور پاس ورڈ سے اکاؤنٹ بنائیں، رول خودکار مل جائے گا۔`
+        : `Invited ${inviteEmail} as ${ROLE_LABELS[inviteRole].en} — now create the account in the Supabase dashboard (Authentication → Users → Add user) with this email and a password; the role is assigned automatically.`);
       setInviteEmail('');
       await load();
     } catch (e: any) {
@@ -145,8 +145,8 @@ export const UserManagement: React.FC<{ language: 'en' | 'ur'; currentUserId: st
         </h3>
         <p className="text-[11px] text-slate-500 mb-3">
           {isUrdu
-            ? 'ای میل درج کریں اور رول منتخب کریں — دعوت محفوظ ہو جائے گی؛ کوئی ای میل نہیں بھیجی جاتی (ای میل بھیجنا بند ہے)۔ صارف اسی ای میل سے سائن اپ کرے گا اور خودکار طور پر یہ رول مل جائے گا۔'
-            : 'Enter their email and pick a role — the invite is saved (no email is sent; email sending is off). They sign up with that email and automatically get the role.'}
+            ? 'ای میل درج کریں اور رول منتخب کریں — دعوت محفوظ ہو جائے گی؛ کوئی ای میل نہیں بھیجی جاتی (ای میل بھیجنا بند ہے)۔ پھر Supabase ڈیش بورڈ (Authentication ← Users ← Add user) میں اسی ای میل سے اکاؤنٹ بنائیں — رول خودکار مل جائے گا۔ عوامی سائن اپ بند ہے۔'
+            : 'Enter their email and pick a role — the invite is saved (no email is sent; email sending is off). Then create the account in the Supabase dashboard (Authentication → Users → Add user) with that email — the role is assigned automatically. Public sign-up is closed.'}
         </p>
         <form onSubmit={handleInvite} className="flex flex-wrap gap-2">
           <input

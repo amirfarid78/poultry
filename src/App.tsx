@@ -50,7 +50,6 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { BusinessProvider } from './context/BusinessContext';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { Login } from './components/auth/Login';
-import { Signup } from './components/auth/Signup';
 import { DEFAULT_TAB, canView } from './lib/permissions';
 import { nextDocNumber, renumberText } from './utils/docNumbers';
 import { fetchPublicInvoice } from './lib/publicInvoice';
@@ -260,7 +259,6 @@ function AppShell() {
   const [receiptPreselectedPartyId, setReceiptPreselectedPartyId] = useState<string | undefined>();
   const [publicViewingInvoice, setPublicViewingInvoice] = useState<Invoice | null>(null);
   const [orderToInvoice, setOrderToInvoice] = useState<OrderItem | null>(null);
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   // Public share-token route (?token=...) — rendered without login
   const [publicToken, setPublicToken] = useState<string | null>(null);
   const [publicInvoiceLoading, setPublicInvoiceLoading] = useState(false);
@@ -385,7 +383,7 @@ function AppShell() {
 
   // Initial cloud load once signed in.
   useEffect(() => {
-    if (session && profile) void refreshFromServer();
+    if (session && profile && profile.isActive) void refreshFromServer();
   }, [session, profile, refreshFromServer]);
 
   // Start the offline outbox engine; refresh after each successful sync run.
@@ -2231,11 +2229,10 @@ function AppShell() {
     );
   }
 
-  // (b) No session -> Login / Signup
+  // (b) No session -> Login only. Public self-registration is CLOSED
+  // (2027-01-01 security fix): new accounts are created by the owner only.
   if (!session) {
-    return authMode === 'login'
-      ? <Login onSwitchToSignup={() => setAuthMode('signup')} />
-      : <Signup onSwitchToLogin={() => setAuthMode('login')} />;
+    return <Login />;
   }
 
   // (c) Session exists but profile still loading -> spinner
@@ -2263,6 +2260,32 @@ function AppShell() {
             {isUrdu
               ? 'آپ کا اکاؤنٹ پروفائل لوڈ نہیں ہو سکا۔ دوبارہ لاگ اِن کریں۔'
               : 'Your account profile could not be loaded. Please sign in again.'}
+          </p>
+          <button
+            onClick={signOut}
+            className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm shadow-md"
+          >
+            {isUrdu ? 'سائن آؤٹ' : 'Sign Out'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Account exists but owner has not activated it (or has disabled it):
+  // no business data is loaded or shown.
+  if (!profile.isActive) {
+    const isUrdu = appState.language === 'ur';
+    return (
+      <div className="min-h-screen bg-slate-100/90 flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xl p-8 max-w-sm text-center">
+          <h2 className="text-base font-bold text-slate-900 mb-1">
+            {isUrdu ? 'اکاؤنٹ فعال نہیں ہے' : 'Account not activated'}
+          </h2>
+          <p className="text-xs text-slate-500 mb-4">
+            {isUrdu
+              ? 'یہ اکاؤنٹ مالک کی منظوری کے بغیر استعمال نہیں ہو سکتا۔ مالک سے رابطہ کریں۔'
+              : 'This account cannot be used without the owner\'s approval. Please contact the owner.'}
           </p>
           <button
             onClick={signOut}
