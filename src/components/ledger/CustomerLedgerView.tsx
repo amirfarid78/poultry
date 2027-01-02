@@ -181,94 +181,6 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
     downloadFile(csvContent, `Khata_${selectedCustomer?.name || 'ledger'}.csv`, 'text/csv;charset=utf-8;');
   };
 
-  // Mobile khata cards (client video 2 Jan 2027): the traditional
-  // 7-column table overflowed phone width — dates, folio/rate and the
-  // Grand Totals row clipped and the client had to horizontal-scroll.
-  // Cards show تاریخ، تفصیل، نام/جمع، بقایا with no sideways scroll;
-  // desktop/print keep the traditional table unchanged.
-  const mobileLedgerCards = (
-    <div className="space-y-2.5 md:hidden print:hidden" dir="rtl">
-      {filteredEntries.length === 0 ? (
-        <p className="p-6 text-center text-slate-400 text-xs">
-          {isUrdu ? 'اس انتخاب میں کوئی اندراج نہیں۔' : 'No entries in this selection.'}
-        </p>
-      ) : (
-        filteredEntries.map((entry) => {
-          const isDena = entry.runningBalance < 0;
-          return (
-            <div key={entry.id} className="rounded-2xl border border-amber-900/25 bg-white p-3 space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[11px] text-slate-500">
-                    <span dir="ltr" className="font-mono font-bold">{entry.entryDate}</span>
-                    {entry.folioNo ? <> · <span dir="ltr" className="font-mono font-bold">{entry.folioNo}</span></> : null}
-                    {mandiOf(entry) ? <> · {isUrdu ? 'منڈی ریٹ' : 'Mandi'} <span dir="ltr" className="font-mono font-bold">Rs {mandiOf(entry)!.toLocaleString()}</span></> : null}
-                    {(entry.isVoid || isVoidReversalRow(entry)) ? (
-                      <span className="mr-1 text-[9px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">
-                        {isUrdu ? 'وائڈ' : 'VOID'}
-                      </span>
-                    ) : null}
-                  </p>
-                  <p className="font-bold text-sm text-slate-900 break-words">
-                    {entry.detailUrdu || entry.detail}
-                  </p>
-                </div>
-                {canEditLedger && onEditLedgerEntry && !entry.isVoid && !isVoidReversalRow(entry) && (
-                  <button
-                    type="button"
-                    onClick={() => setEditingEntry(entry)}
-                    className="p-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 shrink-0"
-                    title={isUrdu ? 'انٹری میں ترمیم' : 'Edit entry'}
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-xl bg-rose-50 border border-rose-100 p-2">
-                  <span className="block text-[10px] font-bold text-rose-700">{isUrdu ? 'نام' : 'Debit'}</span>
-                  <span dir="ltr" className="block font-mono font-black text-rose-800 whitespace-nowrap">
-                    {entry.debit > 0 ? entry.debit.toLocaleString() : '-'}
-                  </span>
-                </div>
-                <div className="rounded-xl bg-emerald-50 border border-emerald-100 p-2">
-                  <span className="block text-[10px] font-bold text-emerald-700">{isUrdu ? 'جمع' : 'Credit'}</span>
-                  <span dir="ltr" className="block font-mono font-black text-emerald-800 whitespace-nowrap">
-                    {entry.credit > 0 ? entry.credit.toLocaleString() : '-'}
-                  </span>
-                </div>
-                <div className="rounded-xl bg-amber-50 border border-amber-200 p-2">
-                  <span className="block text-[10px] font-bold text-amber-800">{isUrdu ? 'بقایا' : 'Balance'}</span>
-                  <span dir="ltr" className={`block font-mono font-black whitespace-nowrap ${isDena ? 'text-emerald-700' : 'text-amber-950'}`}>
-                    {Math.abs(entry.runningBalance).toLocaleString()}{isDena ? (isUrdu ? ' دینا ہے' : ' Payable') : ''}
-                  </span>
-                </div>
-              </div>
-            </div>
-          );
-        })
-      )}
-      {filteredEntries.length > 0 && (
-        <div className="rounded-2xl bg-amber-900 text-amber-50 p-3 space-y-1">
-          <div className="flex items-center justify-between gap-2 text-xs font-bold">
-            <span>{isUrdu ? 'میزان کل نام' : 'Total Debit'}</span>
-            <span dir="ltr" className="font-mono font-black whitespace-nowrap">{totalDebit.toLocaleString()}</span>
-          </div>
-          <div className="flex items-center justify-between gap-2 text-xs font-bold">
-            <span>{isUrdu ? 'میزان کل جمع' : 'Total Credit'}</span>
-            <span dir="ltr" className="font-mono font-black whitespace-nowrap">{totalCredit.toLocaleString()}</span>
-          </div>
-          <div className="flex items-center justify-between gap-2 text-sm font-black border-t border-amber-50/30 pt-1">
-            <span>{isUrdu ? 'موجودہ بقایا' : 'Current Balance'}</span>
-            <span dir="ltr" className="font-mono whitespace-nowrap">
-              {Math.abs(finalBalance).toLocaleString()}{finalBalance < 0 ? (isUrdu ? ' دینا ہے' : ' Payable') : ''}
-            </span>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-
   return (
     <div className="space-y-6">
       {/* Top Header & Customer Selection */}
@@ -558,21 +470,20 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
             </span>
           </div>
 
-          {mobileLedgerCards}
           {/* Authentic Khata Ledger Table matching Image 3 columns */}
-          <div className="overflow-x-auto hidden md:block print:block">
-            <table className="w-full text-sm border-collapse border-2 border-amber-950/80 bg-white">
+          <div className="overflow-x-hidden print:overflow-visible">
+            <table className="w-full table-fixed md:table-auto text-[11px] md:text-sm border-collapse border-2 border-amber-950/80 bg-white">
               <thead>
                 <tr className="bg-amber-900/10 text-amber-950 border-b-2 border-amber-950/80 text-center font-bold">
-                  <th className="p-3 border-l-2 border-amber-950/60 w-28">تاریخ (Date)</th>
-                  <th className="p-3 border-l-2 border-amber-950/60 text-right">تفصیل (بشمول کلو گرام)</th>
-                  <th className="p-3 border-l-2 border-amber-950/60 w-28 bg-amber-50/50">منڈی ریٹ (Mandi Rate)</th>
-                  <th className="p-3 border-l-2 border-amber-950/60 w-20">صفحہ (Folio)</th>
-                  <th className="p-3 border-l-2 border-amber-950/60 w-28 bg-rose-50 text-rose-950">نام (Debit)</th>
-                  <th className="p-3 border-l-2 border-amber-950/60 w-28 bg-emerald-50 text-emerald-950">جمع (Credit)</th>
-                  <th className="p-3 w-32 bg-amber-50 text-amber-950">بقایا (Balance)</th>
+                  <th className="p-1.5 md:p-3 border-l-2 border-amber-950/60 w-[18%] md:w-28 whitespace-nowrap">تاریخ<span className="hidden md:inline"> (Date)</span></th>
+                  <th className="p-1.5 md:p-3 border-l-2 border-amber-950/60 text-right w-[24%] md:w-auto">تفصیل<span className="hidden md:inline"> (بشمول کلو گرام)</span></th>
+                  <th className="p-1.5 md:p-3 border-l-2 border-amber-950/60 w-28 bg-amber-50/50 hidden md:table-cell">منڈی ریٹ (Mandi Rate)</th>
+                  <th className="p-1.5 md:p-3 border-l-2 border-amber-950/60 w-[15%] md:w-20 whitespace-nowrap">صفحہ<span className="hidden md:inline"> (Folio)</span></th>
+                  <th className="p-1.5 md:p-3 border-l-2 border-amber-950/60 w-[13%] md:w-28 bg-rose-50 text-rose-950 whitespace-nowrap">نام<span className="hidden md:inline"> (Debit)</span></th>
+                  <th className="p-1.5 md:p-3 border-l-2 border-amber-950/60 w-[13%] md:w-28 bg-emerald-50 text-emerald-950 whitespace-nowrap">جمع<span className="hidden md:inline"> (Credit)</span></th>
+                  <th className="p-1.5 md:p-3 w-[17%] md:w-32 bg-amber-50 text-amber-950 whitespace-nowrap">بقایا<span className="hidden md:inline"> (Balance)</span></th>
                   {canEditLedger && onEditLedgerEntry && (
-                    <th className="p-3 w-10 bg-amber-50 text-amber-950 no-print text-center">✎</th>
+                    <th className="p-1.5 md:p-3 w-10 bg-amber-50 text-amber-950 no-print text-center hidden md:table-cell">✎</th>
                   )}
                 </tr>
               </thead>
@@ -581,22 +492,29 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
                   const isAdv = entry.runningBalance < 0;
                   return (
                     <tr key={entry.id} className="hover:bg-amber-50/50 transition">
-                      <td className="p-3 border-l border-amber-950/30 text-center font-mono text-xs">
+                      <td dir="ltr" className="p-1 md:p-3 border-l border-amber-950/30 text-center font-mono text-[9px] md:text-xs whitespace-nowrap tracking-tighter">
                         {entry.entryDate}
                       </td>
-                      <td className="p-3 border-l border-amber-950/30 text-right font-medium">
+                      <td className="p-1.5 md:p-3 border-l border-amber-950/30 text-right font-medium break-words">
                         {entry.detailUrdu || entry.detail}
+                        {canEditLedger && onEditLedgerEntry && !entry.isVoid && !isVoidReversalRow(entry) && (
+                          <button type="button" onClick={() => setEditingEntry(entry)}
+                            className="md:hidden no-print align-middle mr-1 p-1 rounded bg-amber-100 text-amber-800"
+                            title={isUrdu ? 'انٹری میں ترمیم' : 'Edit entry'}>
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
                       </td>
-                      <td className="p-3 border-l border-amber-950/30 text-center font-mono text-xs font-bold text-amber-900 bg-amber-50/30">
+                      <td className="p-1.5 md:p-3 border-l border-amber-950/30 text-center font-mono text-xs font-bold text-amber-900 bg-amber-50/30 hidden md:table-cell">
                         {mandiOf(entry) ? `Rs ${mandiOf(entry)!.toLocaleString()}` : '-'}
                       </td>
-                      <td className="p-3 border-l border-amber-950/30 text-center font-mono text-xs text-amber-900 font-bold">
+                      <td dir="ltr" className="p-1 md:p-3 border-l border-amber-950/30 text-center font-mono text-[9px] md:text-xs text-amber-900 font-bold whitespace-nowrap">
                         {entry.folioNo || `P-${idx + 1}`}
                       </td>
-                      <td className="p-3 border-l border-amber-950/30 text-center font-mono font-bold text-rose-800 bg-rose-50/30">
+                      <td dir="ltr" className="p-1 md:p-3 border-l border-amber-950/30 text-center font-mono font-bold text-rose-800 bg-rose-50/30 whitespace-nowrap">
                         {entry.debit > 0 ? entry.debit.toLocaleString() : '-'}
                       </td>
-                      <td className="p-3 border-l border-amber-950/30 text-center font-mono font-bold text-emerald-800 bg-emerald-50/30">
+                      <td dir="ltr" className="p-1 md:p-3 border-l border-amber-950/30 text-center font-mono font-bold text-emerald-800 bg-emerald-50/30 whitespace-nowrap">
                         {entry.credit > 0 ? entry.credit.toLocaleString() : '-'}
                       </td>
                       <td className={`p-3 text-center font-mono font-extrabold ${
@@ -605,7 +523,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
                         {Math.abs(entry.runningBalance).toLocaleString()} {isAdv ? 'دینا ہے' : ''}
                       </td>
                       {canEditLedger && onEditLedgerEntry && (
-                        <td className="p-2 text-center no-print">
+                        <td className="p-2 text-center no-print hidden md:table-cell">
                           {!entry.isVoid && !isVoidReversalRow(entry) && (
                             <button
                               type="button"
@@ -624,13 +542,14 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
               </tbody>
               <tfoot>
                 <tr className="bg-amber-900/20 font-bold border-t-2 border-amber-950 text-amber-950">
-                  <td colSpan={4} className="p-3 border-l-2 border-amber-950/60 text-center">
+                  <td colSpan={3} className="p-1.5 md:p-3 border-l-2 border-amber-950/60 text-center whitespace-nowrap">
                     میزان کل (Grand Totals):
                   </td>
-                  <td className="p-3 border-l-2 border-amber-950/60 text-center font-mono text-rose-900 font-extrabold">
+                  <td className="hidden md:table-cell border-l-2 border-amber-950/60" />
+                  <td dir="ltr" className="p-1 md:p-3 border-l-2 border-amber-950/60 text-center font-mono text-rose-900 font-extrabold whitespace-nowrap">
                     {totalDebit.toLocaleString()}
                   </td>
-                  <td className="p-3 border-l-2 border-amber-950/60 text-center font-mono text-emerald-900 font-extrabold">
+                  <td dir="ltr" className="p-1 md:p-3 border-l-2 border-amber-950/60 text-center font-mono text-emerald-900 font-extrabold whitespace-nowrap">
                     {totalCredit.toLocaleString()}
                   </td>
                   <td className={`p-3 text-center font-mono font-black text-base ${
@@ -638,7 +557,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
                   }`}>
                     {Math.abs(finalBalance).toLocaleString()} {finalBalance < 0 ? 'دینا ہے' : ''}
                   </td>
-                  {canEditLedger && onEditLedgerEntry && <td className="no-print" />}
+                  {canEditLedger && onEditLedgerEntry && <td className="no-print hidden md:table-cell" />}
                 </tr>
               </tfoot>
             </table>
@@ -653,42 +572,41 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
 
       {/* VIEW 2: MODERN COMPACT TABLE LAYOUT */}
       {layoutMode === 'modern' && (
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          {mobileLedgerCards}
-          <div className="overflow-x-auto hidden md:block print:block">
-            <table className="w-full text-xs text-left text-slate-700 border-collapse">
+        <div className="bg-white p-3 md:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div className="overflow-x-hidden print:overflow-visible">
+            <table className="w-full table-fixed md:table-auto text-[11px] md:text-xs text-left text-slate-700 border-collapse">
               <thead className="bg-slate-100 text-slate-800 uppercase font-bold text-[11px]">
                 <tr>
-                  <th className="p-3 border-b">{isUrdu ? 'تاریخ' : 'Date'}</th>
-                  <th className="p-3 border-b">{isUrdu ? 'تفصیل و کلو' : 'Description'}</th>
-                  <th className="p-3 border-b">{isUrdu ? 'منڈی ریٹ' : 'Mandi Rate'}</th>
-                  <th className="p-3 border-b">{isUrdu ? 'ریفرنس' : 'Ref #'}</th>
-                  <th className="p-3 border-b text-right text-rose-700">{isUrdu ? 'نام (Debit / مال)' : 'Debit (Sale)'}</th>
-                  <th className="p-3 border-b text-right text-emerald-700">{isUrdu ? 'جمع (Credit / وصولی)' : 'Credit (Paid)'}</th>
-                  <th className="p-3 border-b text-right">{isUrdu ? 'بقایا (Running Balance)' : 'Running Balance'}</th>
+                  <th className="p-1.5 md:p-3 border-b w-[18%] md:w-auto whitespace-nowrap">{isUrdu ? 'تاریخ' : 'Date'}</th>
+                  <th className="p-1.5 md:p-3 border-b w-[24%] md:w-auto">{isUrdu ? 'تفصیل' : 'Description'}</th>
+                  <th className="p-1.5 md:p-3 border-b hidden md:table-cell">{isUrdu ? 'منڈی ریٹ' : 'Mandi Rate'}</th>
+                  <th className="p-1.5 md:p-3 border-b w-[15%] md:w-auto whitespace-nowrap">{isUrdu ? 'ریفرنس' : 'Ref #'}</th>
+                  <th className="p-1.5 md:p-3 border-b text-right w-[14%] md:w-auto whitespace-nowrap text-rose-700">{isUrdu ? 'نام' : 'Debit'}</th>
+                  <th className="p-1.5 md:p-3 border-b text-right w-[14%] md:w-auto whitespace-nowrap text-emerald-700">{isUrdu ? 'جمع' : 'Credit'}</th>
+                  <th className="p-1.5 md:p-3 border-b text-right w-[14%] md:w-auto whitespace-nowrap">{isUrdu ? 'بقایا' : 'Balance'}</th>
                   {canEditLedger && onEditLedgerEntry && (
-                    <th className="p-3 border-b text-center no-print">{isUrdu ? 'ترمیم' : 'Edit'}</th>
+                    <th className="p-1.5 md:p-3 border-b text-center no-print hidden md:table-cell">{isUrdu ? 'ترمیم' : 'Edit'}</th>
                   )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredEntries.map((e) => (
                   <tr key={e.id} className="hover:bg-slate-50 transition">
-                    <td className="p-3 font-mono">{e.entryDate}</td>
-                    <td className="p-3 font-medium text-slate-800">{isUrdu ? e.detailUrdu : e.detail}</td>
-                    <td className="p-3 font-mono font-bold text-amber-900">
+                    <td dir="ltr" className="p-1 md:p-3 font-mono text-[9px] md:text-xs whitespace-nowrap tracking-tighter">{e.entryDate}</td>
+                    <td className="p-1.5 md:p-3 font-medium text-slate-800 break-words">{isUrdu ? e.detailUrdu : e.detail}</td>
+                    <td className="p-1.5 md:p-3 font-mono font-bold text-amber-900 hidden md:table-cell">
                       {mandiOf(e) ? `Rs ${mandiOf(e)!.toLocaleString()}` : '-'}
                     </td>
-                    <td className="p-3 font-mono text-slate-500">{e.folioNo || '-'}</td>
-                    <td className="p-3 text-right font-mono font-bold text-rose-700">
-                      {e.debit > 0 ? `Rs ${e.debit.toLocaleString()}` : '-'}
+                    <td dir="ltr" className="p-1 md:p-3 font-mono text-[9px] md:text-xs text-slate-500 whitespace-nowrap">{e.folioNo || '-'}</td>
+                    <td dir="ltr" className="p-1 md:p-3 text-right font-mono font-bold text-rose-700 whitespace-nowrap">
+                      {e.debit > 0 ? <><span className="hidden md:inline">Rs </span>{e.debit.toLocaleString()}</> : '-'}
                     </td>
-                    <td className="p-3 text-right font-mono font-bold text-emerald-700">
-                      {e.credit > 0 ? `Rs ${e.credit.toLocaleString()}` : '-'}
+                    <td dir="ltr" className="p-1 md:p-3 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
+                      {e.credit > 0 ? <><span className="hidden md:inline">Rs </span>{e.credit.toLocaleString()}</> : '-'}
                     </td>
-                    <td className="p-3 text-right font-mono font-extrabold">
+                    <td dir="ltr" className="p-1 md:p-3 text-right font-mono font-extrabold whitespace-nowrap">
                       <span className={e.runningBalance < 0 ? 'text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded' : 'text-slate-900'}>
-                        {formatPKR(e.runningBalance, true, language)}
+                        {Math.abs(e.runningBalance).toLocaleString()}{e.runningBalance < 0 ? (isUrdu ? ' دینا ہے' : ' Payable') : ''}
                       </span>
                       {(e.isVoid || isVoidReversalRow(e)) && (
                         <span className="ml-1 text-[9px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">
@@ -697,7 +615,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
                       )}
                     </td>
                     {canEditLedger && onEditLedgerEntry && (
-                      <td className="p-3 text-center no-print">
+                      <td className="p-1.5 md:p-3 text-center no-print hidden md:table-cell">
                         {!e.isVoid && !isVoidReversalRow(e) && (
                           <button
                             type="button"

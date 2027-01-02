@@ -436,7 +436,7 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
 
       {/* SUB-TAB 1: TODAY'S RECOVERIES TABLE (اگرائی رجسٹر) */}
       {activeSubTab === 'collections' && (
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div className="bg-white p-3 md:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
               <CheckCircle2 className="w-5 h-5 text-emerald-600" />
@@ -447,97 +447,23 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
             </span>
           </div>
 
-          {/* Mobile card rows (client videos 2 Jan 2027): the 11-column
-              table overflowed phone width both sides and amounts/headers
-              clipped while horizontal-scrolling. Cards show نام، سابقہ
-              بقایا، وصول اگرائی، باقی بقایا without any sideways scroll;
-              desktop/print keep the full table below. */}
-          <div className="space-y-3 md:hidden print:hidden">
-            {filteredRecoveries.length === 0 ? (
-              <p className="p-6 text-center text-slate-400 text-xs">
-                {isUrdu
-                  ? `اس تاریخ (${selectedDate}) پر کوئی اگرائی یا وصولی ریکارڈ نہیں ہوئی۔`
-                  : `No recoveries recorded on ${selectedDate}.`}
-              </p>
-            ) : (
-              filteredRecoveries.map((r) => (
-                <div key={r.id} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-extrabold text-sm text-slate-900 break-words">
-                        {r.partyUrduName || r.partyName}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        <span dir="ltr" className="font-mono font-bold">{r.refNo}</span>
-                        {' · '}{r.time}{' · '}{r.route}{' · '}
-                        <span className="uppercase font-bold">{r.paymentMode}</span>
-                      </p>
-                    </div>
-                    {canVoidReceipt && onDeleteReceipt && r.type === 'receipt' && (
-                      <button
-                        onClick={() => {
-                          const ok = window.confirm(
-                            isUrdu
-                              ? `کیا واقعی واؤچر ${r.refNo} وائڈ کرنا ہے؟ رقم کھاتے میں واپس جمع ہو جائے گی۔`
-                              : `Void voucher ${r.refNo}? The amount will be added back to the khata.`
-                          );
-                          if (ok) onDeleteReceipt(r.id);
-                        }}
-                        className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 shrink-0"
-                        title={isUrdu ? 'واؤچر وائڈ کریں' : 'Void Voucher'}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-xl bg-white border border-slate-200 p-2">
-                      <span className="block text-[10px] font-bold text-slate-500">{isUrdu ? 'سابقہ بقایا' : 'Prev'}</span>
-                      <span dir="ltr" className="block font-mono font-bold text-slate-700 whitespace-nowrap">Rs {r.previousBalance.toLocaleString()}</span>
-                    </div>
-                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2">
-                      <span className="block text-[10px] font-bold text-emerald-700">{isUrdu ? 'وصول اگرائی' : 'Recovered'}</span>
-                      <span dir="ltr" className="block font-mono font-black text-emerald-700 whitespace-nowrap">Rs {r.amount.toLocaleString()}</span>
-                    </div>
-                    <div className="rounded-xl bg-white border border-slate-200 p-2">
-                      <span className="block text-[10px] font-bold text-slate-500">{isUrdu ? 'باقی بقایا' : 'Remaining'}</span>
-                      <span dir="ltr" className={`block font-mono font-black whitespace-nowrap ${r.remainingBalance < 0 ? 'text-emerald-600' : 'text-amber-800'}`}>
-                        Rs {Math.abs(r.remainingBalance).toLocaleString()}{r.remainingBalance < 0 ? (isUrdu ? ' دینا ہے' : ' Payable') : ''}
-                      </span>
-                    </div>
-                  </div>
-                  {(r.collectedBy || r.notes) && (
-                    <p className="text-[11px] text-slate-500 break-words">
-                      {r.collectedBy}{r.notes ? ` · ${r.notes}` : ''}
-                    </p>
-                  )}
-                </div>
-              ))
-            )}
-            {filteredRecoveries.length > 0 && (
-              <div className="rounded-2xl bg-slate-900 text-white p-3 flex items-center justify-between gap-2">
-                <span className="text-xs font-bold">{isUrdu ? 'میزان کل وصول شدہ اگرائی' : 'Grand Total'}</span>
-                <span dir="ltr" className="font-mono font-black whitespace-nowrap">Rs {totalRecovered.toLocaleString()}</span>
-              </div>
-            )}
-          </div>
 
-          <div className="overflow-x-auto hidden md:block print:block">
-            <table className="w-full text-xs text-left text-slate-700 border-collapse">
+          <div className="overflow-x-hidden print:overflow-visible">
+            <table className="w-full table-fixed md:table-auto text-[11px] md:text-xs text-left text-slate-700 border-collapse">
               <thead className="bg-slate-100 text-slate-800 uppercase font-bold text-[11px] border-b">
                 <tr>
-                  <th className="p-3 w-12 text-center">{isUrdu ? 'شمار' : 'Sr #'}</th>
-                  <th className="p-3">{isUrdu ? 'رسید / واؤچر #' : 'Slip #'}</th>
-                  <th className="p-3">{isUrdu ? 'گاہک و دوکان کا نام' : 'Customer & Shop'}</th>
-                  <th className="p-3">{isUrdu ? 'علاقہ / روٹ' : 'Route / Area'}</th>
-                  <th className="p-3">{isUrdu ? 'ذریعہ ادائیگی' : 'Mode'}</th>
-                  <th className="p-3 text-right">{isUrdu ? 'سابقہ بقایا' : 'Prev Balance'}</th>
-                  <th className="p-3 text-right text-emerald-700 font-extrabold">{isUrdu ? 'وصول اگرائی' : 'Recovered'}</th>
-                  <th className="p-3 text-right">{isUrdu ? 'باقی بقایا' : 'Remaining'}</th>
-                  <th className="p-3">{isUrdu ? 'وصول کنندہ' : 'Collected By'}</th>
-                  <th className="p-3">{isUrdu ? 'نوٹ / تفصیل' : 'Notes'}</th>
+                  <th className="p-1.5 md:p-3 w-12 text-center hidden md:table-cell">{isUrdu ? 'شمار' : 'Sr #'}</th>
+                  <th className="p-1.5 md:p-3 w-[16%] md:w-auto whitespace-nowrap">{isUrdu ? 'رسید #' : 'Slip #'}</th>
+                  <th className="p-1.5 md:p-3 w-[23%] md:w-auto">{isUrdu ? 'نام' : 'Customer & Shop'}</th>
+                  <th className="p-1.5 md:p-3 hidden md:table-cell">{isUrdu ? 'علاقہ / روٹ' : 'Route / Area'}</th>
+                  <th className="p-1.5 md:p-3 hidden md:table-cell">{isUrdu ? 'ذریعہ ادائیگی' : 'Mode'}</th>
+                  <th className="p-1.5 md:p-3 text-right w-[18%] md:w-auto">{isUrdu ? 'سابقہ بقایا' : 'Prev Balance'}</th>
+                  <th className="p-1.5 md:p-3 text-right w-[18%] md:w-auto text-emerald-700 font-extrabold">{isUrdu ? 'وصول اگرائی' : 'Recovered'}</th>
+                  <th className="p-1.5 md:p-3 text-right w-[18%] md:w-auto">{isUrdu ? 'باقی بقایا' : 'Remaining'}</th>
+                  <th className="p-1.5 md:p-3 hidden md:table-cell">{isUrdu ? 'وصول کنندہ' : 'Collected By'}</th>
+                  <th className="p-1.5 md:p-3 hidden md:table-cell">{isUrdu ? 'نوٹ / تفصیل' : 'Notes'}</th>
                   {canVoidReceipt && onDeleteReceipt && (
-                    <th className="p-3 text-center">{isUrdu ? 'اقدام' : 'Action'}</th>
+                    <th className="p-1.5 md:p-3 text-center w-[7%] md:w-auto">{isUrdu ? 'اقدام' : 'Action'}</th>
                   )}
                 </tr>
               </thead>
@@ -553,23 +479,23 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
                 ) : (
                   filteredRecoveries.map((r, idx) => (
                     <tr key={r.id} className="hover:bg-slate-50 transition">
-                      <td className="p-3 text-center font-mono text-slate-400">{idx + 1}</td>
-                      <td className="p-3 font-mono font-bold text-slate-900">
+                      <td className="p-1.5 md:p-3 text-center font-mono text-slate-400 hidden md:table-cell">{idx + 1}</td>
+                      <td dir="ltr" className="p-1.5 md:p-3 font-mono font-bold text-slate-900 whitespace-nowrap text-[10px] md:text-xs">
                         {r.refNo}
-                        <span className="block text-[10px] text-slate-400 font-normal">{r.time}</span>
+                        <span className="hidden md:block text-[10px] text-slate-400 font-normal">{r.time}</span>
                       </td>
-                      <td className="p-3 font-semibold text-slate-900">
+                      <td className="p-1.5 md:p-3 font-semibold text-slate-900 break-words">
                         <div className="flex flex-col">
                           <span>{r.partyUrduName || r.partyName}</span>
-                          {r.partyUrduName && <span className="text-[10px] text-slate-500 font-normal">{r.partyName}</span>}
+                          {r.partyUrduName && <span className="hidden md:block text-[10px] text-slate-500 font-normal">{r.partyName}</span>}
                         </div>
                       </td>
-                      <td className="p-3 text-slate-600">
+                      <td className="p-1.5 md:p-3 text-slate-600 hidden md:table-cell">
                         <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-bold">
                           {r.route}
                         </span>
                       </td>
-                      <td className="p-3">
+                      <td className="p-1.5 md:p-3 hidden md:table-cell">
                         <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
                           r.paymentMode === 'cash' 
                             ? 'bg-blue-50 text-blue-700' 
@@ -578,25 +504,25 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
                           {r.paymentMode}
                         </span>
                       </td>
-                      <td className="p-3 text-right font-mono text-slate-600 whitespace-nowrap">
-                        Rs {r.previousBalance.toLocaleString()}
+                      <td dir="ltr" className="p-1.5 md:p-3 text-right font-mono text-slate-600 whitespace-nowrap">
+                        <span className="hidden md:inline">Rs </span>{r.previousBalance.toLocaleString()}
                       </td>
-                      <td className="p-3 text-right font-mono font-black text-emerald-700 bg-emerald-50/50 whitespace-nowrap">
-                        Rs {r.amount.toLocaleString()}
+                      <td dir="ltr" className="p-1.5 md:p-3 text-right font-mono font-black text-emerald-700 bg-emerald-50/50 whitespace-nowrap">
+                        <span className="hidden md:inline">Rs </span>{r.amount.toLocaleString()}
                       </td>
                       <td className={`p-3 text-right font-mono font-bold ${
                         r.remainingBalance < 0 ? 'text-emerald-600' : 'text-amber-800'
                       }`}>
-                        Rs {Math.abs(r.remainingBalance).toLocaleString()} {r.remainingBalance < 0 ? 'دینا ہے' : ''}
+                        <span className="hidden md:inline">Rs </span>{Math.abs(r.remainingBalance).toLocaleString()} {r.remainingBalance < 0 ? 'دینا ہے' : ''}
                       </td>
-                      <td className="p-3 font-medium text-slate-800 text-[11px]">
+                      <td className="p-1.5 md:p-3 font-medium text-slate-800 text-[11px] hidden md:table-cell">
                         {r.collectedBy}
                       </td>
-                      <td className="p-3 text-slate-500 text-[11px] max-w-xs truncate">
+                      <td className="p-1.5 md:p-3 text-slate-500 text-[11px] max-w-xs truncate hidden md:table-cell">
                         {r.notes}
                       </td>
                       {canVoidReceipt && onDeleteReceipt && (
-                        <td className="p-3 text-center">
+                        <td className="p-1 md:p-3 text-center">
                           {r.type === 'receipt' ? (
                             <button
                               onClick={() => {
@@ -623,15 +549,18 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
               </tbody>
               <tfoot>
                 <tr className="bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300">
-                  <td colSpan={6} className="p-3 text-right">
+                  <td colSpan={2} className="p-1.5 md:p-3 text-right">
                     {isUrdu ? 'میزان کل وصول شدہ اگرائی:' : 'Grand Total Collections:'}
                   </td>
-                  <td className="p-3 text-right font-mono text-emerald-800 font-black text-sm bg-emerald-100/50">
-                    Rs {totalRecovered.toLocaleString()}
+                  <td className="hidden md:table-cell" colSpan={3} />
+                  <td className="p-1.5 md:p-3" />
+                  <td dir="ltr" className="p-1.5 md:p-3 text-right font-mono text-emerald-800 font-black text-[11px] md:text-sm bg-emerald-100/50 whitespace-nowrap">
+                    <span className="hidden md:inline">Rs </span>{totalRecovered.toLocaleString()}
                   </td>
-                  <td colSpan={canVoidReceipt && onDeleteReceipt ? 4 : 3} className="p-3 text-slate-500 text-[11px]">
-                    (نقد: Rs {totalCashRecovered.toLocaleString()} | آن لائن: Rs {totalBankRecovered.toLocaleString()})
+                  <td colSpan={canVoidReceipt && onDeleteReceipt ? 2 : 1} className="p-1.5 md:p-3 text-slate-500 text-[10px] md:text-[11px]">
+                    <span className="hidden md:inline">(نقد: Rs {totalCashRecovered.toLocaleString()} | آن لائن: Rs {totalBankRecovered.toLocaleString()})</span>
                   </td>
+                  <td className="hidden md:table-cell" colSpan={2} />
                 </tr>
               </tfoot>
             </table>

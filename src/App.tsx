@@ -2464,69 +2464,19 @@ function AppShell() {
                 </p>
               ) : (
                 <>
-                {/* Mobile cards: the 8-column history table clipped on
-                    phone width (client video 2 Jan 2027). */}
-                <div className="space-y-2.5 md:hidden print:hidden">
-                  {[...appState.receipts]
-                    .sort((a, b) => b.receiptDate.localeCompare(a.receiptDate) || b.receiptNumber.localeCompare(a.receiptNumber))
-                    .map((r) => {
-                      const party = appState.parties.find((p) => p.id === r.partyId);
-                      const ur = appState.language === 'ur';
-                      return (
-                        <div key={r.id} className={`rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-2 ${r.isVoid ? 'opacity-50' : ''}`}>
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="font-extrabold text-sm text-slate-900 break-words">
-                                {party?.urduName || party?.name || '—'}
-                                {party?.partyType === 'supplier' ? (ur ? ' (سپلائر)' : ' (Supplier)') : ''}
-                              </p>
-                              <p className="text-[11px] text-slate-500">
-                                <span dir="ltr" className="font-mono font-bold">{r.receiptNumber}</span>
-                                {' · '}<span dir="ltr" className="font-mono">{r.receiptDate}</span>
-                                {' · '}{r.partyType === 'supplier' ? (ur ? 'سپلائر کو ادائیگی' : 'Supplier payment') : (ur ? 'گاہک سے وصولی' : 'Customer receipt')}
-                                {' · '}{r.paymentMode}
-                                {r.isVoid ? ' · VOID' : ''}
-                              </p>
-                            </div>
-                            {!r.isVoid && (
-                              <button
-                                onClick={() => handleDeleteReceipt(r.id)}
-                                className="px-2 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-bold shrink-0"
-                              >
-                                {ur ? 'وائڈ' : 'Void'}
-                              </button>
-                            )}
-                          </div>
-                          <div className="grid grid-cols-2 gap-2 text-center">
-                            <div className="rounded-xl bg-white border border-slate-200 p-2">
-                              <span className="block text-[10px] font-bold text-slate-500">{ur ? 'رقم' : 'Amount'}</span>
-                              <span dir="ltr" className={`block font-mono font-black whitespace-nowrap ${r.partyType === 'supplier' ? 'text-rose-700' : 'text-emerald-700'}`}>
-                                {r.partyType === 'supplier' ? '−' : '+'}{formatPKR(r.amount, true, appState.language)}
-                              </span>
-                            </div>
-                            <div className="rounded-xl bg-white border border-slate-200 p-2">
-                              <span className="block text-[10px] font-bold text-slate-500">{ur ? 'بقیہ' : 'Balance'}</span>
-                              <span dir="ltr" className="block font-mono font-black text-slate-900 whitespace-nowrap">
-                                {formatPKR(r.newBalance, true, appState.language)}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                </div>
-                <div className="overflow-x-auto hidden md:block print:block">
-                  <table className="w-full text-xs">
+
+                  <div className="overflow-x-hidden print:overflow-visible">
+                  <table className="w-full table-fixed md:table-auto text-[11px] md:text-xs">
                     <thead>
                       <tr className="text-left text-slate-500 border-b">
-                        <th className="py-2 pr-2">{appState.language === 'ur' ? 'تاریخ' : 'Date'}</th>
-                        <th className="py-2 pr-2">{appState.language === 'ur' ? 'نمبر' : 'No.'}</th>
-                        <th className="py-2 pr-2">{appState.language === 'ur' ? 'فریق' : 'Party'}</th>
-                        <th className="py-2 pr-2">{appState.language === 'ur' ? 'قسم' : 'Type'}</th>
-                        <th className="py-2 pr-2 text-right">{appState.language === 'ur' ? 'رقم' : 'Amount'}</th>
-                        <th className="py-2 pr-2">{appState.language === 'ur' ? 'طریقہ' : 'Mode'}</th>
-                        <th className="py-2 pr-2 text-right">{appState.language === 'ur' ? 'بقیہ' : 'Balance'}</th>
-                        <th className="py-2" />
+                        <th className="py-2 pr-1 md:pr-2 w-[18%] md:w-auto whitespace-nowrap">{appState.language === 'ur' ? 'تاریخ' : 'Date'}</th>
+                        <th className="py-2 pr-1 md:pr-2 w-[16%] md:w-auto whitespace-nowrap">{appState.language === 'ur' ? 'نمبر' : 'No.'}</th>
+                        <th className="py-2 pr-1 md:pr-2 w-[24%] md:w-auto">{appState.language === 'ur' ? 'فریق' : 'Party'}</th>
+                        <th className="py-2 pr-2 hidden md:table-cell">{appState.language === 'ur' ? 'قسم' : 'Type'}</th>
+                        <th className="py-2 pr-1 md:pr-2 text-right w-[17%] md:w-auto whitespace-nowrap">{appState.language === 'ur' ? 'رقم' : 'Amount'}</th>
+                        <th className="py-2 pr-2 hidden md:table-cell">{appState.language === 'ur' ? 'طریقہ' : 'Mode'}</th>
+                        <th className="py-2 pr-1 md:pr-2 text-right w-[17%] md:w-auto whitespace-nowrap">{appState.language === 'ur' ? 'بقیہ' : 'Balance'}</th>
+                        <th className="py-2 w-[8%] md:w-auto" />
                       </tr>
                     </thead>
                     <tbody>
@@ -2536,15 +2486,15 @@ function AppShell() {
                           const party = appState.parties.find((p) => p.id === r.partyId);
                           return (
                             <tr key={r.id} className={`border-b last:border-0 ${r.isVoid ? 'opacity-50 line-through' : ''}`}>
-                              <td className="py-2 pr-2 whitespace-nowrap">{r.receiptDate}</td>
-                              <td className="py-2 pr-2 font-mono">{r.receiptNumber}{r.isVoid ? ' (VOID)' : ''}</td>
-                              <td className="py-2 pr-2">{party?.name || '—'}{party?.partyType === 'supplier' ? ' (Supplier)' : ''}</td>
-                              <td className="py-2 pr-2">{r.partyType === 'supplier' ? (appState.language === 'ur' ? 'سپلائر کو ادائیگی' : 'Supplier payment') : (appState.language === 'ur' ? 'گاہک سے وصولی' : 'Customer receipt')}</td>
-                              <td className={`py-2 pr-2 text-right font-bold ${r.partyType === 'supplier' ? 'text-rose-700' : 'text-emerald-700'}`}>
-                                {r.partyType === 'supplier' ? '−' : '+'}{formatPKR(r.amount, true, appState.language)}
+                              <td dir="ltr" className="py-2 pr-1 md:pr-2 whitespace-nowrap font-mono text-[9px] md:text-xs tracking-tighter">{r.receiptDate}</td>
+                              <td dir="ltr" className="py-2 pr-1 md:pr-2 font-mono text-[9px] md:text-xs whitespace-nowrap">{r.receiptNumber}{r.isVoid ? ' (VOID)' : ''}</td>
+                              <td className="py-2 pr-1 md:pr-2 break-words">{party?.urduName || party?.name || '—'}{party?.partyType === 'supplier' ? ' (Supplier)' : ''}</td>
+                              <td className="py-2 pr-2 hidden md:table-cell">{r.partyType === 'supplier' ? (appState.language === 'ur' ? 'سپلائر کو ادائیگی' : 'Supplier payment') : (appState.language === 'ur' ? 'گاہک سے وصولی' : 'Customer receipt')}</td>
+                              <td dir="ltr" className={`py-2 pr-1 md:pr-2 text-right font-bold whitespace-nowrap ${r.partyType === 'supplier' ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                {r.partyType === 'supplier' ? '−' : '+'}{r.amount.toLocaleString()}
                               </td>
-                              <td className="py-2 pr-2">{r.paymentMode}</td>
-                              <td className="py-2 pr-2 text-right">{formatPKR(r.newBalance, true, appState.language)}</td>
+                              <td className="py-2 pr-2 hidden md:table-cell">{r.paymentMode}</td>
+                              <td dir="ltr" className="py-2 pr-1 md:pr-2 text-right whitespace-nowrap">{Math.abs(r.newBalance).toLocaleString()}{r.newBalance < 0 ? (appState.language === 'ur' ? ' دینا ہے' : ' Payable') : ''}</td>
                               <td className="py-2 text-right">
                                 {!r.isVoid && (
                                   <button
