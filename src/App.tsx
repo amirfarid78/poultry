@@ -1179,6 +1179,18 @@ function AppShell() {
 
   // 2. SAVE PAYMENT-ONLY RECEIPT VOUCHER
   const handleSaveReceipt = (receipt: ReceiptVoucher, roundAdjustment?: number) => {
+    // Idempotent save: the same voucher (same id, or same receipt number
+    // already in state) must never post twice — double-tap created two
+    // REC-9450 credits for one collection (2 Jan 2027). Receipt numbers
+    // are UNIQUE server-side, so a number already present locally can
+    // only be this same submission arriving again.
+    if (
+      stateRef.current.receipts.some(
+        (r) => r.id === receipt.id || r.receiptNumber === receipt.receiptNumber
+      )
+    ) {
+      return;
+    }
     receipt = withUuid(receipt);
     // Round-figure فرق (client, 31 Dec 2026): cash/bank moves only the
     // actual amount (receipt legs); the difference posts in the SAME
@@ -2451,7 +2463,59 @@ function AppShell() {
                   {appState.language === 'ur' ? 'ابھی تک کوئی وصولی واؤچر نہیں۔' : 'No receipt vouchers yet.'}
                 </p>
               ) : (
-                <div className="overflow-x-auto">
+                <>
+                {/* Mobile cards: the 8-column history table clipped on
+                    phone width (client video 2 Jan 2027). */}
+                <div className="space-y-2.5 md:hidden print:hidden">
+                  {[...appState.receipts]
+                    .sort((a, b) => b.receiptDate.localeCompare(a.receiptDate) || b.receiptNumber.localeCompare(a.receiptNumber))
+                    .map((r) => {
+                      const party = appState.parties.find((p) => p.id === r.partyId);
+                      const ur = appState.language === 'ur';
+                      return (
+                        <div key={r.id} className={`rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-2 ${r.isVoid ? 'opacity-50' : ''}`}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-extrabold text-sm text-slate-900 break-words">
+                                {party?.urduName || party?.name || '—'}
+                                {party?.partyType === 'supplier' ? (ur ? ' (سپلائر)' : ' (Supplier)') : ''}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                <span dir="ltr" className="font-mono font-bold">{r.receiptNumber}</span>
+                                {' · '}<span dir="ltr" className="font-mono">{r.receiptDate}</span>
+                                {' · '}{r.partyType === 'supplier' ? (ur ? 'سپلائر کو ادائیگی' : 'Supplier payment') : (ur ? 'گاہک سے وصولی' : 'Customer receipt')}
+                                {' · '}{r.paymentMode}
+                                {r.isVoid ? ' · VOID' : ''}
+                              </p>
+                            </div>
+                            {!r.isVoid && (
+                              <button
+                                onClick={() => handleDeleteReceipt(r.id)}
+                                className="px-2 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-bold shrink-0"
+                              >
+                                {ur ? 'وائڈ' : 'Void'}
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 text-center">
+                            <div className="rounded-xl bg-white border border-slate-200 p-2">
+                              <span className="block text-[10px] font-bold text-slate-500">{ur ? 'رقم' : 'Amount'}</span>
+                              <span dir="ltr" className={`block font-mono font-black whitespace-nowrap ${r.partyType === 'supplier' ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                {r.partyType === 'supplier' ? '−' : '+'}{formatPKR(r.amount, true, appState.language)}
+                              </span>
+                            </div>
+                            <div className="rounded-xl bg-white border border-slate-200 p-2">
+                              <span className="block text-[10px] font-bold text-slate-500">{ur ? 'بقیہ' : 'Balance'}</span>
+                              <span dir="ltr" className="block font-mono font-black text-slate-900 whitespace-nowrap">
+                                {formatPKR(r.newBalance, true, appState.language)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+                <div className="overflow-x-auto hidden md:block print:block">
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="text-left text-slate-500 border-b">
@@ -2497,6 +2561,7 @@ function AppShell() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </div>
           </div>

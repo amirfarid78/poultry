@@ -293,7 +293,11 @@ export function computeAgingSummary(
     parties
       .filter((p) => p.partyType === partyType)
       .map((p) => {
-        const buckets = computeAgingBuckets(entriesByParty.get(p.id) ?? [], today);
+        const buckets = computeAgingBuckets(entriesByParty.get(p.id) ?? [], today, {
+          openingBalance: p.openingBalance,
+          openingDate: p.createdAt,
+          targetBalance: p.currentBalance,
+        });
         const bucketTotal =
           buckets.current + buckets.days8to15 + buckets.days16to30 + buckets.days30plus;
         return {
@@ -1080,7 +1084,11 @@ export function computeTopParties(
       lastActivityDate: last,
       daysInactive,
       agingBucket: oldestAgingBucket(
-        computeAgingBuckets(entriesByParty.get(p.id) ?? [], today),
+        computeAgingBuckets(entriesByParty.get(p.id) ?? [], today, {
+          openingBalance: p.openingBalance,
+          openingDate: p.createdAt,
+          targetBalance: p.currentBalance,
+        }),
         balance
       ),
     });

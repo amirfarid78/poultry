@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Party, ReceiptVoucher, PaymentMode } from '../../types';
 import { formatPKR, todayPKT, computeRoundFigure } from '../../utils/calculations';
 import { NumInput } from '../common/NumInput';
@@ -38,6 +38,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   // + اوپر نیچے adjustment field. Adjustment auto-fills with the
   // remaining difference until the user edits it by hand.
   const [roundOn, setRoundOn] = useState<boolean>(false);
+  // One tap = one voucher. A double-tap / Enter+click before the modal
+  // unmounts used to invoke handleSubmit twice; each call minted a new
+  // UUID with the SAME receipt number, posting the collection twice
+  // (REC-9450 twice in Samiullah's khata, 2 Jan 2027).
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const [adjustment, setAdjustment] = useState<number>(0);
   const [adjEdited, setAdjEdited] = useState<boolean>(false);
 
@@ -57,6 +63,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     setRefNo('');
     setCollectedBy('');
     setNotes('نقد وصولی برائے کھاتہ');
+    submittingRef.current = false;
+    setSubmitting(false);
     setRoundOn(false);
     setAdjustment(0);
     setAdjEdited(false);
@@ -94,7 +102,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     if (!selectedParty || amount <= 0) return;
+    submittingRef.current = true;
+    setSubmitting(true);
 
     // Sequential max+1, never random: receipt_number is UNIQUE, and the old
     // random 1000–9999 scheme collided by birthday paradox — the colliding
@@ -159,7 +170,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             >
               {parties.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.urduName ? `${p.urduName} (${p.name})` : p.name}{p.partyType === 'supplier' ? (isUrdu ? ' — سپلائر' : ' — Supplier') : ''} — Bal: {formatPKR(p.currentBalance, true)}
+                  {p.urduName ? `${p.urduName} (${p.name})` : p.name}{p.partyType === 'supplier' ? (isUrdu ? ' — سپلائر' : ' — Supplier') : ''} — {isUrdu ? 'بقایا' : 'Bal'}: {formatPKR(p.currentBalance, true, language)}
                 </option>
               ))}
             </select>
@@ -348,7 +359,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 {isUrdu ? 'سابقہ بقایا' : 'Previous Balance'}
               </span>
               <span className="text-sm font-bold text-slate-200">
-                {formatPKR(curBal, true)}
+                {formatPKR(curBal, true, language)}
               </span>
             </div>
             <div className="text-center text-emerald-400 font-bold">
@@ -359,7 +370,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 {isUrdu ? 'نیا بقایا' : 'New Balance'}
               </span>
               <span className={`text-base font-black ${finalBalance < 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                {formatPKR(finalBalance, true)}
+                {formatPKR(finalBalance, true, language)}
               </span>
             </div>
           </div>
@@ -374,7 +385,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-5 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-lg transition"
+              disabled={submitting}
+              className="px-5 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl shadow-lg transition"
             >
               {isSupplier ? (isUrdu ? 'ادائیگی محفوظ کریں' : 'Save Payment') : (isUrdu ? 'وصولی محفوظ کریں' : 'Save Receipt Voucher')}
             </button>

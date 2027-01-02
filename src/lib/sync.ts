@@ -5,8 +5,16 @@
 //
 // Replay semantics
 //   * Outbox entries are replayed oldest-first.
-//   * insert/upsert -> upsert with onConflict of the table's unique key
-//     (client-generated UUIDs make every replay idempotent).
+//   * insert/upsert -> upsert with onConflict of the table's unique key,
+//     EXCEPT trigger-posted documents (invoices/receipts/purchases): those
+//     replay as existence-check + plain INSERT, never upsert. Their
+//     BEFORE INSERT triggers post ledger rows and move the party balance
+//     as side effects, and Postgres fires BEFORE INSERT triggers for the
+//     proposed row even when ON CONFLICT turns it into an update — so
+//     replaying an already-landed receipt via upsert posted its khata
+//     credit a SECOND time while the receipts table kept one row
+//     (REC-9450 twice in Samiullah's khata, one voucher in the daily
+//     sheet, 2 Jan 2027).
 //   * update        -> update().eq('id', payload.id)
 //   * delete        -> delete().eq('id', payload.id)
 //   * trip_pings    -> plain INSERT (append-only BIGSERIAL id, no conflict key).
@@ -539,6 +547,36 @@ async function replayOne(
     return true;
   }
   const writeUpsert = async (payload: Record<string, unknown>) => {
+    // Trigger-posted documents: NEVER upsert (see header). If the row
+    // already landed (response lost, second tab, duplicate queue entry),
+    // the insert is already done — re-inserting would fire the BEFORE
+    // INSERT ledger trigger again and double-post the khata. Plain
+    // INSERT keeps the race safe too: a concurrent winner makes this
+    // attempt fail 23505 on the id, the whole statement (trigger side
+    // effects included) rolls back, and we treat it as landed.
+    if (NUMBERED_TABLES[table]) {
+      const docId = strField(payload.id);
+      if (docId) {
+        const { data: existing, error: checkErr } = await db
+          .from(table)
+          .select('id')
+          .eq('id', docId)
+          .maybeSingle();
+        if (checkErr) return checkErr;
+        if (existing) return null; // already landed; do not re-post
+      }
+      const { error } = await db.from(table).insert(mapToDbRow(table, payload));
+      if (
+        error &&
+        String((error as unknown as Record<string, unknown>).code ?? '') === '23505' &&
+        !isDocNumberCollision(error, NUMBERED_TABLES[table].column)
+      ) {
+        // Unique violation NOT on the document number = the id itself:
+        // this same document landed first. Landed = done.
+        return null;
+      }
+      return error;
+    }
     const { error } = await db
       .from(table)
       .upsert(mapToDbRow(table, payload), { onConflict: target });

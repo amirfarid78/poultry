@@ -178,25 +178,62 @@ const newId = (): string =>
 
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 
-/** Queue a write for later replay. Returns the queue entry id. */
+/**
+ * Queue a write for later replay. Returns the queue entry id.
+ *
+ * Idempotent enqueue: if the same (op, table, entity) is already queued,
+ * the existing entry is refreshed with the newest payload and revived
+ * instead of adding a second entry. Duplicate queue entries for one
+ * receipt/invoice/purchase replay the document twice; with BEFORE INSERT
+ * ledger triggers that double-posts the khata (REC-9450 twice, 2 Jan
+ * 2027). The read-check-write runs in ONE IndexedDB transaction, so two
+ * tabs enqueueing at once cannot both slip through.
+ */
 export async function enqueueWrite(
   op: OutboxOp,
   table: string,
   payload: Record<string, unknown>
 ): Promise<string> {
-  const entry: OutboxEntry = {
-    id: newId(),
+  const entityId = outboxEntityId({
+    id: '',
     op,
     table,
     payload,
-    idempotency_key: str(payload.id) || newId(),
-    created_at: new Date().toISOString(),
+    idempotency_key: '',
+    created_at: '',
     attempts: 0,
     last_error: null,
-    dead: false,
-  };
-  await withDb((db) => db.put('mm_outbox', entry));
-  return entry.id;
+  });
+  return withDb(async (db) => {
+    const tx = db.transaction('mm_outbox', 'readwrite');
+    if (entityId) {
+      const all = await tx.store.getAll();
+      const existing = all.find(
+        (e) => e.op === op && e.table === table && outboxEntityId(e) === entityId
+      );
+      if (existing) {
+        existing.payload = payload;
+        existing.dead = false;
+        await tx.store.put(existing);
+        await tx.done;
+        return existing.id;
+      }
+    }
+    const entry: OutboxEntry = {
+      id: newId(),
+      op,
+      table,
+      payload,
+      idempotency_key: entityId || str(payload.id) || newId(),
+      created_at: new Date().toISOString(),
+      attempts: 0,
+      last_error: null,
+      dead: false,
+    };
+    await tx.store.put(entry);
+    await tx.done;
+    return entry.id;
+  });
 }
 
 /** Number of writes still waiting to be replayed (dead entries excluded). */

@@ -447,7 +447,82 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
             </span>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile card rows (client videos 2 Jan 2027): the 11-column
+              table overflowed phone width both sides and amounts/headers
+              clipped while horizontal-scrolling. Cards show نام، سابقہ
+              بقایا، وصول اگرائی، باقی بقایا without any sideways scroll;
+              desktop/print keep the full table below. */}
+          <div className="space-y-3 md:hidden print:hidden">
+            {filteredRecoveries.length === 0 ? (
+              <p className="p-6 text-center text-slate-400 text-xs">
+                {isUrdu
+                  ? `اس تاریخ (${selectedDate}) پر کوئی اگرائی یا وصولی ریکارڈ نہیں ہوئی۔`
+                  : `No recoveries recorded on ${selectedDate}.`}
+              </p>
+            ) : (
+              filteredRecoveries.map((r) => (
+                <div key={r.id} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-extrabold text-sm text-slate-900 break-words">
+                        {r.partyUrduName || r.partyName}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        <span dir="ltr" className="font-mono font-bold">{r.refNo}</span>
+                        {' · '}{r.time}{' · '}{r.route}{' · '}
+                        <span className="uppercase font-bold">{r.paymentMode}</span>
+                      </p>
+                    </div>
+                    {canVoidReceipt && onDeleteReceipt && r.type === 'receipt' && (
+                      <button
+                        onClick={() => {
+                          const ok = window.confirm(
+                            isUrdu
+                              ? `کیا واقعی واؤچر ${r.refNo} وائڈ کرنا ہے؟ رقم کھاتے میں واپس جمع ہو جائے گی۔`
+                              : `Void voucher ${r.refNo}? The amount will be added back to the khata.`
+                          );
+                          if (ok) onDeleteReceipt(r.id);
+                        }}
+                        className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 shrink-0"
+                        title={isUrdu ? 'واؤچر وائڈ کریں' : 'Void Voucher'}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl bg-white border border-slate-200 p-2">
+                      <span className="block text-[10px] font-bold text-slate-500">{isUrdu ? 'سابقہ بقایا' : 'Prev'}</span>
+                      <span dir="ltr" className="block font-mono font-bold text-slate-700 whitespace-nowrap">Rs {r.previousBalance.toLocaleString()}</span>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2">
+                      <span className="block text-[10px] font-bold text-emerald-700">{isUrdu ? 'وصول اگرائی' : 'Recovered'}</span>
+                      <span dir="ltr" className="block font-mono font-black text-emerald-700 whitespace-nowrap">Rs {r.amount.toLocaleString()}</span>
+                    </div>
+                    <div className="rounded-xl bg-white border border-slate-200 p-2">
+                      <span className="block text-[10px] font-bold text-slate-500">{isUrdu ? 'باقی بقایا' : 'Remaining'}</span>
+                      <span dir="ltr" className={`block font-mono font-black whitespace-nowrap ${r.remainingBalance < 0 ? 'text-emerald-600' : 'text-amber-800'}`}>
+                        Rs {Math.abs(r.remainingBalance).toLocaleString()}{r.remainingBalance < 0 ? (isUrdu ? ' دینا ہے' : ' Payable') : ''}
+                      </span>
+                    </div>
+                  </div>
+                  {(r.collectedBy || r.notes) && (
+                    <p className="text-[11px] text-slate-500 break-words">
+                      {r.collectedBy}{r.notes ? ` · ${r.notes}` : ''}
+                    </p>
+                  )}
+                </div>
+              ))
+            )}
+            {filteredRecoveries.length > 0 && (
+              <div className="rounded-2xl bg-slate-900 text-white p-3 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold">{isUrdu ? 'میزان کل وصول شدہ اگرائی' : 'Grand Total'}</span>
+                <span dir="ltr" className="font-mono font-black whitespace-nowrap">Rs {totalRecovered.toLocaleString()}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="overflow-x-auto hidden md:block print:block">
             <table className="w-full text-xs text-left text-slate-700 border-collapse">
               <thead className="bg-slate-100 text-slate-800 uppercase font-bold text-[11px] border-b">
                 <tr>
@@ -503,10 +578,10 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
                           {r.paymentMode}
                         </span>
                       </td>
-                      <td className="p-3 text-right font-mono text-slate-600">
+                      <td className="p-3 text-right font-mono text-slate-600 whitespace-nowrap">
                         Rs {r.previousBalance.toLocaleString()}
                       </td>
-                      <td className="p-3 text-right font-mono font-black text-emerald-700 bg-emerald-50/50">
+                      <td className="p-3 text-right font-mono font-black text-emerald-700 bg-emerald-50/50 whitespace-nowrap">
                         Rs {r.amount.toLocaleString()}
                       </td>
                       <td className={`p-3 text-right font-mono font-bold ${

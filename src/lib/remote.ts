@@ -344,14 +344,36 @@ export function reconcileState(
       }
       out.push(s);
     }
-    const kept = prev.ledgerEntries.filter(
-      (e) =>
-        !serverIds.has(e.id) &&
-        !p.deleted.has(e.id) &&
-        !(e.refId && deletedDocRefIds.has(e.refId)) &&
-        (!(e.refId && serverDocIds.has(e.refId)) ||
-          (e.refId != null && voidRefIds.has(e.refId)))
-    );
+    // Optimistic receipt rows whose refId never matched the server doc
+    // (double-submit minted a second local id for the same voucher) must
+    // not survive beside the server-posted row: folio numbers are UNIQUE,
+    // so party+folio+amount+date identifies the same collection. Server
+    // rows themselves are never deduped here — if the server truly holds
+    // two rows, both stay visible as evidence for correction.
+    const serverReceiptKeys = new Set<string>();
+    for (const e of remote.ledgerEntries) {
+      if ((e.refType === 'receipt' || e.refType === 'supplier_payment') && e.folioNo) {
+        serverReceiptKeys.add(`${e.partyId}|${e.folioNo}|${Math.round(e.credit || 0)}|${e.entryDate}`);
+      }
+    }
+    const seenOptimisticReceiptKeys = new Set<string>();
+    const kept = prev.ledgerEntries.filter((e) => {
+      if (
+        serverIds.has(e.id) ||
+        p.deleted.has(e.id) ||
+        (e.refId && deletedDocRefIds.has(e.refId)) ||
+        (e.refId && serverDocIds.has(e.refId) && !voidRefIds.has(e.refId))
+      ) {
+        return false;
+      }
+      if ((e.refType === 'receipt' || e.refType === 'supplier_payment') && e.folioNo) {
+        const key = `${e.partyId}|${e.folioNo}|${Math.round(e.credit || 0)}|${e.entryDate}`;
+        if (serverReceiptKeys.has(key) && !(e.refId && voidRefIds.has(e.refId))) return false;
+        if (seenOptimisticReceiptKeys.has(key)) return false;
+        seenOptimisticReceiptKeys.add(key);
+      }
+      return true;
+    });
     next.ledgerEntries = [...out, ...kept];
   }
 

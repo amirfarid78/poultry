@@ -1207,8 +1207,8 @@ export function runAcceptanceTests() {
       s.customers[1].unagedDifference === -10000 &&
       s.customerTotals.balance === 40000 && s.customerTotals.bucketTotal === 50000 &&
       s.suppliers.length === 2 && s.suppliers[0].buckets.days16to30 === 80000 &&
-      s.suppliers[1].unagedDifference === 5000 &&
-      s.supplierTotals.balance === 85000 && s.supplierTotals.days16to30 === 80000;
+      s.suppliers[1].buckets.days30plus === 5000 && s.suppliers[1].unagedDifference === 0 &&
+      s.supplierTotals.balance === 85000 && s.supplierTotals.bucketTotal === 85000 && s.supplierTotals.days16to30 === 80000;
     results.push({
       testName: 'Reports aging summary: customer buckets 40k current + 10k 30+, supplier 80k in 16-30, totals tie',
       passed,
@@ -2255,6 +2255,57 @@ export function runAcceptanceTests() {
       testName: 'Recent invoices sorted newest first (date, createdAt, number tiebreak)',
       passed,
       details: `order=${order}`,
+    });
+  }
+
+  // Aging with opening balance (Samiullah live case, 2 Jan 2027):
+  // opening 228,500 + debits 2,155,600 − credits 2,225,850 = 158,250.
+  // Without seeding the opening lot, credits consumed every sale lot
+  // and all four buckets read Rs 0 on the client video.
+  {
+    const buckets = computeAgingBuckets(
+      [
+        { entryDate: '2026-12-20', debit: 2155600, credit: 0, detail: 'Sales' },
+        { entryDate: '2027-01-02', debit: 0, credit: 2225850, detail: 'Payments' },
+      ],
+      '2027-01-02',
+      { openingBalance: 228500, targetBalance: 158250 }
+    );
+    const total = buckets.current + buckets.days8to15 + buckets.days16to30 + buckets.days30plus;
+    const passed = total === 158250 && buckets.days8to15 === 158250;
+    results.push({
+      testName: 'Aging seeds opening balance: Samiullah buckets tie to 158,250 (not all Rs 0)',
+      passed,
+      details: `Expected total 158250 -> Got total ${total}, buckets ${JSON.stringify(buckets)}`,
+    });
+  }
+
+  // Reconcile dedupes an optimistic duplicate receipt row (same folio,
+  // amount, date, party; different local refId) against the server row,
+  // while a genuinely pending different receipt survives.
+  {
+    const serverRow = mkRow({ id: 'srv-rec9450', partyId: 'sami', entryDate: '2027-01-02', detail: 'Payment Received (cash)', folioNo: 'REC-9450', debit: 0, credit: 64350, refType: 'receipt', refId: 'rec-9450', createdAt: '2027-01-02T10:37:00Z' });
+    const merged = reconcileState(
+      mkState({
+        parties: [mkParty({ id: 'sami', name: 'Samiullah', openingBalance: 228500, currentBalance: 222600 })],
+        ledgerEntries: [
+          serverRow,
+          mkRow({ id: 'led-dup', partyId: 'sami', entryDate: '2027-01-02', detail: 'Payment Recd (cash)', folioNo: 'REC-9450', debit: 0, credit: 64350, refType: 'receipt', refId: 'rec-dup-local', createdAt: '2027-01-02T10:37:01Z' }),
+          mkRow({ id: 'led-pending', partyId: 'sami', entryDate: '2027-01-02', detail: 'Payment Recd (cash)', folioNo: 'REC-9452', debit: 0, credit: 10000, refType: 'receipt', refId: 'rec-9452', createdAt: '2027-01-02T11:00:00Z' }),
+        ],
+      }),
+      {
+        parties: [mkParty({ id: 'sami', name: 'Samiullah', openingBalance: 228500, currentBalance: 222600 })],
+        ledgerEntries: [serverRow],
+      },
+      [mkOutbox('receipts', 'insert', { id: 'rec-9452', receiptNumber: 'REC-9452', partyId: 'sami', amount: 10000 })]
+    );
+    const rec9450Rows = merged.ledgerEntries.filter((e) => e.folioNo === 'REC-9450').length;
+    const passed = rec9450Rows === 1 && merged.ledgerEntries.some((e) => e.id === 'led-pending');
+    results.push({
+      testName: 'Reconcile dedupes optimistic duplicate REC-9450 row, keeps pending REC-9452',
+      passed,
+      details: `Expected 1x REC-9450 + pending kept -> Got ${rec9450Rows}x REC-9450, rows ${merged.ledgerEntries.map((e) => e.id).join(',')}`,
     });
   }
 

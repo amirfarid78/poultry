@@ -124,7 +124,12 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
   const aging: AgingBuckets = selectedCustomer
     ? computeAgingBuckets(
         ledgerEntries.filter((e) => e.partyId === selectedCustomer.id),
-        todayPKT()
+        todayPKT(),
+        {
+          openingBalance: selectedCustomer.openingBalance,
+          openingDate: selectedCustomer.createdAt,
+          targetBalance: selectedCustomer.currentBalance,
+        }
       )
     : { current: 0, days8to15: 0, days16to30: 0, days30plus: 0 };
 
@@ -175,6 +180,94 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
     const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
     downloadFile(csvContent, `Khata_${selectedCustomer?.name || 'ledger'}.csv`, 'text/csv;charset=utf-8;');
   };
+
+  // Mobile khata cards (client video 2 Jan 2027): the traditional
+  // 7-column table overflowed phone width — dates, folio/rate and the
+  // Grand Totals row clipped and the client had to horizontal-scroll.
+  // Cards show تاریخ، تفصیل، نام/جمع، بقایا with no sideways scroll;
+  // desktop/print keep the traditional table unchanged.
+  const mobileLedgerCards = (
+    <div className="space-y-2.5 md:hidden print:hidden" dir="rtl">
+      {filteredEntries.length === 0 ? (
+        <p className="p-6 text-center text-slate-400 text-xs">
+          {isUrdu ? 'اس انتخاب میں کوئی اندراج نہیں۔' : 'No entries in this selection.'}
+        </p>
+      ) : (
+        filteredEntries.map((entry) => {
+          const isDena = entry.runningBalance < 0;
+          return (
+            <div key={entry.id} className="rounded-2xl border border-amber-900/25 bg-white p-3 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-500">
+                    <span dir="ltr" className="font-mono font-bold">{entry.entryDate}</span>
+                    {entry.folioNo ? <> · <span dir="ltr" className="font-mono font-bold">{entry.folioNo}</span></> : null}
+                    {mandiOf(entry) ? <> · {isUrdu ? 'منڈی ریٹ' : 'Mandi'} <span dir="ltr" className="font-mono font-bold">Rs {mandiOf(entry)!.toLocaleString()}</span></> : null}
+                    {(entry.isVoid || isVoidReversalRow(entry)) ? (
+                      <span className="mr-1 text-[9px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">
+                        {isUrdu ? 'وائڈ' : 'VOID'}
+                      </span>
+                    ) : null}
+                  </p>
+                  <p className="font-bold text-sm text-slate-900 break-words">
+                    {entry.detailUrdu || entry.detail}
+                  </p>
+                </div>
+                {canEditLedger && onEditLedgerEntry && !entry.isVoid && !isVoidReversalRow(entry) && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingEntry(entry)}
+                    className="p-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 shrink-0"
+                    title={isUrdu ? 'انٹری میں ترمیم' : 'Edit entry'}
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-xl bg-rose-50 border border-rose-100 p-2">
+                  <span className="block text-[10px] font-bold text-rose-700">{isUrdu ? 'نام' : 'Debit'}</span>
+                  <span dir="ltr" className="block font-mono font-black text-rose-800 whitespace-nowrap">
+                    {entry.debit > 0 ? entry.debit.toLocaleString() : '-'}
+                  </span>
+                </div>
+                <div className="rounded-xl bg-emerald-50 border border-emerald-100 p-2">
+                  <span className="block text-[10px] font-bold text-emerald-700">{isUrdu ? 'جمع' : 'Credit'}</span>
+                  <span dir="ltr" className="block font-mono font-black text-emerald-800 whitespace-nowrap">
+                    {entry.credit > 0 ? entry.credit.toLocaleString() : '-'}
+                  </span>
+                </div>
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-2">
+                  <span className="block text-[10px] font-bold text-amber-800">{isUrdu ? 'بقایا' : 'Balance'}</span>
+                  <span dir="ltr" className={`block font-mono font-black whitespace-nowrap ${isDena ? 'text-emerald-700' : 'text-amber-950'}`}>
+                    {Math.abs(entry.runningBalance).toLocaleString()}{isDena ? (isUrdu ? ' دینا ہے' : ' Payable') : ''}
+                  </span>
+                </div>
+              </div>
+            </div>
+          );
+        })
+      )}
+      {filteredEntries.length > 0 && (
+        <div className="rounded-2xl bg-amber-900 text-amber-50 p-3 space-y-1">
+          <div className="flex items-center justify-between gap-2 text-xs font-bold">
+            <span>{isUrdu ? 'میزان کل نام' : 'Total Debit'}</span>
+            <span dir="ltr" className="font-mono font-black whitespace-nowrap">{totalDebit.toLocaleString()}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs font-bold">
+            <span>{isUrdu ? 'میزان کل جمع' : 'Total Credit'}</span>
+            <span dir="ltr" className="font-mono font-black whitespace-nowrap">{totalCredit.toLocaleString()}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-sm font-black border-t border-amber-50/30 pt-1">
+            <span>{isUrdu ? 'موجودہ بقایا' : 'Current Balance'}</span>
+            <span dir="ltr" className="font-mono whitespace-nowrap">
+              {Math.abs(finalBalance).toLocaleString()}{finalBalance < 0 ? (isUrdu ? ' دینا ہے' : ' Payable') : ''}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -355,7 +448,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
             >
               {customers.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {partySeq[c.id] ? `${partySeq[c.id]}. ` : ''}{c.urduName ? `${c.urduName} (${c.name})` : c.name} — Bal: {formatPKR(c.currentBalance, true)}
+                  {partySeq[c.id] ? `${partySeq[c.id]}. ` : ''}{c.urduName ? `${c.urduName} (${c.name})` : c.name} — {isUrdu ? 'بقایا' : 'Bal'}: {formatPKR(c.currentBalance, true, language)}
                 </option>
               ))}
             </select>
@@ -441,7 +534,7 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
 
       {/* VIEW 1: TRADITIONAL URDU KHATA LAYOUT (EXACT CLONE OF REFERENCE IMAGE 3) */}
       {layoutMode === 'traditional' && (
-        <div className="bg-[#fffef7] p-6 sm:p-8 rounded-2xl border-2 border-amber-900/40 shadow-xl font-urdu relative overflow-hidden" dir="rtl">
+        <div className="bg-[#fffef7] p-3 sm:p-8 rounded-2xl border-2 border-amber-900/40 shadow-xl font-urdu relative overflow-hidden" dir="rtl">
           {/* Authentic Header Ornamentation */}
           <div className="border-b-2 border-amber-900/60 pb-4 mb-6 text-center space-y-1">
             <div className="text-sm font-bold text-amber-900/80 font-sans tracking-widest uppercase">
@@ -465,8 +558,9 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
             </span>
           </div>
 
+          {mobileLedgerCards}
           {/* Authentic Khata Ledger Table matching Image 3 columns */}
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto hidden md:block print:block">
             <table className="w-full text-sm border-collapse border-2 border-amber-950/80 bg-white">
               <thead>
                 <tr className="bg-amber-900/10 text-amber-950 border-b-2 border-amber-950/80 text-center font-bold">
@@ -560,7 +654,8 @@ export const CustomerLedgerView: React.FC<CustomerLedgerViewProps> = ({
       {/* VIEW 2: MODERN COMPACT TABLE LAYOUT */}
       {layoutMode === 'modern' && (
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          <div className="overflow-x-auto">
+          {mobileLedgerCards}
+          <div className="overflow-x-auto hidden md:block print:block">
             <table className="w-full text-xs text-left text-slate-700 border-collapse">
               <thead className="bg-slate-100 text-slate-800 uppercase font-bold text-[11px]">
                 <tr>

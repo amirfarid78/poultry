@@ -1070,7 +1070,7 @@ export const POSView: React.FC<POSViewProps> = ({
                   </option>
                   {customers.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.urduName ? `${c.urduName} (${c.name})` : c.name} — Bal: {formatPKR(c.currentBalance, true)}
+                      {c.urduName ? `${c.urduName} (${c.name})` : c.name} — {isUrdu ? 'بقایا' : 'Bal'}: {formatPKR(c.currentBalance, true, language)}
                     </option>
                   ))}
                 </select>

@@ -133,6 +133,21 @@ export interface AgingEntry {
   isVoid?: boolean;
   detail?: string;
   detailUrdu?: string;
+  refType?: string;
+}
+
+export interface AgingOptions {
+  /** Party opening balance. It has no server ledger row, so FIFO must seed
+   * it explicitly or credits consume every sale lot and aging reads Rs 0
+   * while a carried-forward balance remains (Samiullah, 2 Jan 2027). */
+  openingBalance?: number;
+  /** Date the opening balance arose (party created date when known).
+   * Missing/invalid = carried-forward/oldest, i.e. the 30+ bucket. */
+  openingDate?: string;
+  /** Party current balance. When positive, any small unexplained
+   * remainder (truncated history / missing old rows) is reconciled into
+   * the buckets so their total ties to the balance the client sees. */
+  targetBalance?: number;
 }
 
 /**
@@ -206,15 +221,33 @@ const parseISODate = (s: string): number => {
  * lots (oldest first); credits, in chronological order, consume the oldest
  * lots first. Whatever is left in each lot is bucketed by its age in days
  * vs `today` (0-7 current, 8-15, 16-30, 30+). Pure function.
+ *
+ * The party OPENING balance is seeded as the oldest lot (positive) or an
+ * opening credit (negative): it has no server ledger row, and without it
+ * lifetime credits consume every sale lot, leaving all buckets at Rs 0
+ * while the carried-forward balance is still outstanding.
  */
 export function computeAgingBuckets(
   entries: AgingEntry[],
-  today: string
+  today: string,
+  options: AgingOptions = {}
 ): AgingBuckets {
   const todayMs = parseISODate(today);
+  const buckets: AgingBuckets = { current: 0, days8to15: 0, days16to30: 0, days30plus: 0 };
+  if (Number.isNaN(todayMs)) return buckets;
+
+  const opening = Math.round(options.openingBalance || 0);
+  const openingMsRaw = options.openingDate ? parseISODate(options.openingDate.slice(0, 10)) : NaN;
+  // No known opening date: carried-forward money is old money (30+).
+  const openingMs = Number.isNaN(openingMsRaw) ? todayMs - 31 * 86400000 : openingMsRaw;
+
   const lots: { dateMs: number; amount: number }[] = [];
+  if (opening > 0) lots.push({ dateMs: openingMs, amount: opening });
   for (const e of entries) {
     if (e.isVoid || isVoidReversalRow(e)) continue;
+    // An opening row, when present locally, is the same money as
+    // openingBalance — counting both would double the oldest lot.
+    if (e.refType === 'opening' && opening !== 0) continue;
     const debit = e.debit || 0;
     if (debit > 0) {
       const dateMs = parseISODate(e.entryDate);
@@ -224,11 +257,13 @@ export function computeAgingBuckets(
   lots.sort((a, b) => a.dateMs - b.dateMs);
 
   // Credits consume the oldest lots first (FIFO), in chronological order.
+  // A negative opening balance is an opening credit and consumes first.
   const credits = entries
-    .filter((e) => !e.isVoid && !isVoidReversalRow(e) && (e.credit || 0) > 0)
+    .filter((e) => !e.isVoid && !isVoidReversalRow(e) && !(e.refType === 'opening' && opening !== 0) && (e.credit || 0) > 0)
     .map((e) => ({ dateMs: parseISODate(e.entryDate), amount: e.credit || 0 }))
     .filter((c) => !Number.isNaN(c.dateMs))
     .sort((a, b) => a.dateMs - b.dateMs);
+  if (opening < 0) credits.unshift({ dateMs: openingMs, amount: Math.abs(opening) });
   let lotIdx = 0;
   for (const c of credits) {
     let remaining = c.amount;
@@ -240,8 +275,6 @@ export function computeAgingBuckets(
     }
   }
 
-  const buckets: AgingBuckets = { current: 0, days8to15: 0, days16to30: 0, days30plus: 0 };
-  if (Number.isNaN(todayMs)) return buckets;
   for (const lot of lots) {
     if (lot.amount <= 0) continue;
     const ageDays = Math.floor((todayMs - lot.dateMs) / 86400000);
@@ -249,6 +282,27 @@ export function computeAgingBuckets(
     else if (ageDays <= 15) buckets.days8to15 += lot.amount;
     else if (ageDays <= 30) buckets.days16to30 += lot.amount;
     else buckets.days30plus += lot.amount;
+  }
+
+  // Tie to the party balance the client sees. A positive remainder the
+  // visible lots cannot explain (history beyond the fetch cap, an old
+  // manual adjustment) is old money -> 30+. An excess over the balance is
+  // consumed oldest-first, mirroring FIFO. Negative (دینا ہے) balances do
+  // not age as receivable lots.
+  if (options.targetBalance !== undefined) {
+    const target = Math.max(0, Math.round(options.targetBalance || 0));
+    let total = buckets.current + buckets.days8to15 + buckets.days16to30 + buckets.days30plus;
+    if (total < target) {
+      buckets.days30plus += target - total;
+    } else if (total > target) {
+      let excess = total - target;
+      for (const key of ['days30plus', 'days16to30', 'days8to15', 'current'] as const) {
+        const take = Math.min(buckets[key], excess);
+        buckets[key] -= take;
+        excess -= take;
+        if (excess <= 0) break;
+      }
+    }
   }
   return buckets;
 }
