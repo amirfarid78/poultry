@@ -510,7 +510,7 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
                       <td dir="ltr" className="p-1.5 md:p-3 text-right font-mono font-black text-emerald-700 bg-emerald-50/50 whitespace-nowrap">
                         <span className="hidden md:inline">Rs </span>{r.amount.toLocaleString()}
                       </td>
-                      <td className={`p-3 text-right font-mono font-bold ${
+                      <td dir="ltr" className={`p-1.5 md:p-3 text-right font-mono font-bold whitespace-nowrap text-[10px] md:text-xs tracking-tighter ${
                         r.remainingBalance < 0 ? 'text-emerald-600' : 'text-amber-800'
                       }`}>
                         <span className="hidden md:inline">Rs </span>{Math.abs(r.remainingBalance).toLocaleString()} {r.remainingBalance < 0 ? 'دینا ہے' : ''}
@@ -549,18 +549,20 @@ export const DailySheetView: React.FC<DailySheetViewProps> = ({
               </tbody>
               <tfoot>
                 <tr className="bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300">
-                  <td colSpan={2} className="p-1.5 md:p-3 text-right">
+                  <td className="hidden md:table-cell" />
+                  <td colSpan={2} className="p-1.5 md:p-3 text-right text-[10px] md:text-xs leading-tight">
                     {isUrdu ? 'میزان کل وصول شدہ اگرائی:' : 'Grand Total Collections:'}
                   </td>
-                  <td className="hidden md:table-cell" colSpan={3} />
+                  <td className="hidden md:table-cell" colSpan={2} />
                   <td className="p-1.5 md:p-3" />
-                  <td dir="ltr" className="p-1.5 md:p-3 text-right font-mono text-emerald-800 font-black text-[11px] md:text-sm bg-emerald-100/50 whitespace-nowrap">
+                  <td dir="ltr" className="p-1 md:p-3 text-right font-mono text-emerald-800 font-black text-[10px] md:text-sm bg-emerald-100/50 whitespace-nowrap tracking-tighter">
                     <span className="hidden md:inline">Rs </span>{totalRecovered.toLocaleString()}
                   </td>
-                  <td colSpan={canVoidReceipt && onDeleteReceipt ? 2 : 1} className="p-1.5 md:p-3 text-slate-500 text-[10px] md:text-[11px]">
+                  <td className="p-1.5 md:p-3 text-slate-500 text-[10px] md:text-[11px]">
                     <span className="hidden md:inline">(نقد: Rs {totalCashRecovered.toLocaleString()} | آن لائن: Rs {totalBankRecovered.toLocaleString()})</span>
                   </td>
                   <td className="hidden md:table-cell" colSpan={2} />
+                  {canVoidReceipt && onDeleteReceipt && <td className="p-1.5 md:p-3" />}
                 </tr>
               </tfoot>
             </table>

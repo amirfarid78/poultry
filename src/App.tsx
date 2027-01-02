@@ -263,6 +263,7 @@ function AppShell() {
   const [publicToken, setPublicToken] = useState<string | null>(null);
   const [publicInvoiceLoading, setPublicInvoiceLoading] = useState(false);
   const [publicInvoiceMissing, setPublicInvoiceMissing] = useState(false);
+  const [visibleReceiptCount, setVisibleReceiptCount] = useState(30);
 
   // Sync to local storage on changes
   useEffect(() => {
@@ -2442,18 +2443,18 @@ function AppShell() {
 
             {/* W8: the screen used to show no list/totals/history at all. */}
             <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div className="flex flex-col gap-2 mb-4">
                 <h3 className="text-sm font-extrabold text-slate-900">
                   {appState.language === 'ur' ? 'وصولی واؤچرز کی تاریخ' : 'Receipt Voucher History'}
                 </h3>
-                <div className="flex gap-4 text-xs">
-                  <span className="text-emerald-700 font-bold">
+                <div className="grid grid-cols-3 gap-2 text-[10px] md:text-xs text-center">
+                  <span dir="ltr" className="text-emerald-700 font-bold whitespace-nowrap">
                     {appState.language === 'ur' ? 'وصولی' : 'Received'}: {formatPKR(appState.receipts.filter((r) => !r.isVoid && r.partyType === 'customer').reduce((s, r) => s + r.amount, 0), true, appState.language)}
                   </span>
-                  <span className="text-rose-700 font-bold">
+                  <span dir="ltr" className="text-rose-700 font-bold whitespace-nowrap">
                     {appState.language === 'ur' ? 'ادائیگی' : 'Paid out'}: {formatPKR(appState.receipts.filter((r) => !r.isVoid && r.partyType === 'supplier').reduce((s, r) => s + r.amount, 0), true, appState.language)}
                   </span>
-                  <span className="text-slate-500">
+                  <span className="text-slate-500 font-bold whitespace-nowrap">
                     {appState.receipts.filter((r) => !r.isVoid).length} {appState.language === 'ur' ? 'واؤچر' : 'vouchers'}
                   </span>
                 </div>
@@ -2482,6 +2483,7 @@ function AppShell() {
                     <tbody>
                       {[...appState.receipts]
                         .sort((a, b) => b.receiptDate.localeCompare(a.receiptDate) || b.receiptNumber.localeCompare(a.receiptNumber))
+                        .slice(0, visibleReceiptCount)
                         .map((r) => {
                           const party = appState.parties.find((p) => p.id === r.partyId);
                           return (
@@ -2494,12 +2496,12 @@ function AppShell() {
                                 {r.partyType === 'supplier' ? '−' : '+'}{r.amount.toLocaleString()}
                               </td>
                               <td className="py-2 pr-2 hidden md:table-cell">{r.paymentMode}</td>
-                              <td dir="ltr" className="py-2 pr-1 md:pr-2 text-right whitespace-nowrap">{Math.abs(r.newBalance).toLocaleString()}{r.newBalance < 0 ? (appState.language === 'ur' ? ' دینا ہے' : ' Payable') : ''}</td>
+                              <td dir="ltr" className="py-2 pr-1 md:pr-2 text-right whitespace-nowrap text-[10px] md:text-xs tracking-tighter">{Math.abs(r.newBalance).toLocaleString()}{r.newBalance < 0 ? (appState.language === 'ur' ? ' دینا ہے' : ' Payable') : ''}</td>
                               <td className="py-2 text-right">
                                 {!r.isVoid && (
                                   <button
                                     onClick={() => handleDeleteReceipt(r.id)}
-                                    className="px-2 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-bold"
+                                    className="px-1 md:px-2 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-[10px] md:text-[11px] font-bold whitespace-nowrap"
                                   >
                                     {appState.language === 'ur' ? 'وائڈ' : 'Void'}
                                   </button>
@@ -2511,6 +2513,17 @@ function AppShell() {
                     </tbody>
                   </table>
                 </div>
+                {appState.receipts.length > visibleReceiptCount && (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleReceiptCount((c) => c + 50)}
+                    className="mt-3 w-full py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-extrabold"
+                  >
+                    {appState.language === 'ur'
+                      ? `مزید دیکھیں (${Math.min(visibleReceiptCount, appState.receipts.length)} / ${appState.receipts.length})`
+                      : `Show more (${Math.min(visibleReceiptCount, appState.receipts.length)} / ${appState.receipts.length})`}
+                  </button>
+                )}
                 </>
               )}
             </div>
